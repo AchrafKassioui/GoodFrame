@@ -121,7 +121,7 @@ final class CropWindowRegistry {
     private var tabParents: [UUID: WindowReference] = [:]
     /// Windows with an export in progress, so Quit can ask first.
     private(set) var exportingWindows: Set<UUID> = []
-    /// Opens a new editor window from outside SwiftUI, such as the Dock menu.
+    /// For the Dock menu
     @ObservationIgnored var openNewWindow: (() -> Void)?
     @ObservationIgnored private var closeObserver: NSObjectProtocol?
     @ObservationIgnored private var focusObservers: [NSObjectProtocol] = []
@@ -720,7 +720,6 @@ struct EditorView: View {
         }
     }
     
-    /// The opened file where it is now. Shows an error when it was deleted.
     private func locateSource() -> URL? {
         do {
             return try source?.locate()
@@ -950,11 +949,8 @@ enum MediaClipboard {
     }
 }
 
-/// Keep clipboard media available until its editor closes the file.
-/// The opened file, remembered by identity instead of by path.
-/// It can be renamed, moved, or put in the Trash while the window is open, and exports still find it.
+/// The opened file, by identity: it can be renamed or trashed while open
 struct SourceFile {
-    /// Where the file was when last found. The window title shows its name.
     private(set) var url: URL
     private let bookmark: Data
     
@@ -963,7 +959,6 @@ struct SourceFile {
         bookmark = try url.bookmarkData()
     }
     
-    /// Find the file where it is now. Fails with a clear message once it's deleted.
     mutating func locate() throws -> URL {
         var stale = false
         guard let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &stale),
@@ -1312,7 +1307,6 @@ struct InspectorView: View {
     private var outputWidth: Int { Int(sourceSize.width) - crop.left - crop.right }
     private var outputHeight: Int { Int(sourceSize.height) - crop.top - crop.bottom }
     private var originalBitrate: Double { sourceMbps.isFinite && sourceMbps > 0 ? sourceMbps : 2.5 }
-    /// The exported video size: the crop, resized when an output width is set.
     private var exportSize: CGSize { history.outputSize(for: CGSize(width: outputWidth, height: outputHeight)) }
     
     /// Arrange the inspector controls in sections.
@@ -1594,7 +1588,7 @@ struct CropEncodingSection: View {
     }
 }
 
-/// The exported size, for videos, frames, and images. It keeps the crop's proportions: set one side, the other follows.
+/// Output size. Keeps the crop's proportions
 struct OutputSizeRow: View {
     let history: EditHistory
     let cropSize: CGSize
@@ -1616,7 +1610,6 @@ struct OutputSizeRow: View {
         .help("Output size in pixels")
     }
     
-    /// A side of the output size. Setting either side sets the output width, in the pixel step of the media.
     private func outputSide(horizontal: Bool) -> Binding<Int> {
         Binding(
             get: { Int(horizontal ? outputSize.width : outputSize.height) },
@@ -1640,18 +1633,16 @@ struct SpeedInspectorSection: View {
     private var outputSeconds: Double {
         speeds.sections(times: playback.frames.times, duration: CMTime(seconds: duration, preferredTimescale: 600)).outputSeconds
     }
-    /// The edited section, in frames from 1. The video starts at 1× until the first keyframe.
+    /// Frames from 1
     private var section: (first: Int, last: Int) {
         (target.first + 1, max(target.first + 1, target.next ?? playback.frameCount))
     }
-    /// 1× until a section plays at another speed. Then the length before and after.
     private var summary: String {
         guard speeds.contains(where: { $0.pace != .speed(1) }) else { return "1×" }
         return "\(duration.formatted(CropFormatting.seconds)) → \(outputSeconds.formatted(CropFormatting.seconds)) s"
     }
     
-    /// Like the Crop section: the title, then the summary and a reset on the same line.
-    /// The line keeps its height with or without changes, so nothing below moves.
+    /// Keeps its height with or without changes
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center) {
@@ -1690,7 +1681,7 @@ struct SpeedInspectorSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    /// The speeds, then Skip below a divider. Shared by the inspector and the Speed menu.
+    /// Shared by the inspector and the Speed menu
     @ViewBuilder static var paceOptions: some View {
         ForEach(SpeedChange.steps, id: \.self) { Text(label(.speed($0))).tag(SpeedChange.Pace.speed($0)) }
         Divider()
@@ -1927,12 +1918,12 @@ struct CropEdit: Equatable {
     var imageEncoding = ImageEncodingSettings()
     var exportsFrame = false
     var speeds: [SpeedChange] = []
-    /// The exported width, for videos, frames, and images. Nil exports the crop at its own size.
+    /// Nil: the crop's own size
     var outputWidth: Int? = nil
 }
 
 extension CGSize {
-    /// This crop size at an output width, keeping its proportions, in whole steps of pixels. Videos use steps of 2.
+    /// Videos use steps of 2
     func scaled(toWidth outputWidth: Int?, step: Int) -> CGSize {
         guard let outputWidth, width > 0, height > 0 else { return self }
         let scaledWidth = max(step, outputWidth / step * step)
@@ -1963,7 +1954,7 @@ final class EditHistory {
             encoding: encoding,
             imageEncoding: currentImageEncoding, exportsFrame: currentExportsFrame, speeds: currentSpeeds, outputWidth: currentOutputWidth)
     }
-    /// The exported size of a crop. Reads only the output width and pixel step, not the whole edit.
+    /// Reads only width and step, not the whole edit
     func outputSize(for crop: CGSize) -> CGSize { crop.scaled(toWidth: currentOutputWidth, step: pixelStep) }
     var exportsFrame: Bool { currentExportsFrame }
     var exportFormat: ExportFormat {
@@ -1998,14 +1989,14 @@ final class EditHistory {
         manager.groupsByEvent = false
     }
     
-    /// Stored, so views only update when undo or redo becomes available or unavailable, not on every edit.
+    /// Stored: views update only when it flips
     private(set) var canUndo = false
     private(set) var canRedo = false
     private func refreshUndoState() {
         canUndo = manager.canUndo || (transaction != nil && transaction != value)
         canRedo = manager.canRedo
     }
-    /// The encoding part of the edit. Views read this instead of `value`, so they don't track the crop or speeds.
+    /// Views read this, so they don't track crop or speeds
     var encoding: EncodingSettings {
         EncodingSettings(codec: currentCodec, megabitsPerSecond: currentBitrate, container: currentContainer)
     }
@@ -2059,7 +2050,7 @@ final class EditHistory {
             set(edit)
         }
     }
-    /// The selected speed keyframe, by index. Shared by the timeline, inspector and menu. Not part of undo.
+    /// Not part of undo
     var selectedSpeedChange: Int? {
         didSet { refreshSpeedTarget() }
     }
@@ -2071,17 +2062,14 @@ final class EditHistory {
         selectedSpeedChange = speeds.firstIndex { $0.frame == frame }
     }
     
-    /// The section speed edits apply to, as the inspector and Speed menu show it.
     struct SpeedTarget: Equatable {
-        /// The section's first frame, and the next section's. Nil when it runs to the end.
+        /// Nil: runs to the end
         var first = 0
         var next: Int?
         var pace = SpeedChange.Pace.speed(1)
-        /// The playhead can start a new section: it's past the start and not on a keyframe.
         var canSplit = false
     }
-    /// The selected keyframe's section, or else the one under the playhead.
-    /// Stored, so views update when the playhead crosses a keyframe, not on every frame.
+    /// Stored: updates when the playhead crosses a keyframe, not every frame
     private(set) var speedTarget = SpeedTarget()
     @ObservationIgnored private var playhead = 0
     /// Playback reports each playhead move here.
@@ -2618,26 +2606,25 @@ enum VideoFrameExporter {
 @MainActor @Observable
 final class PlaybackState {
     private(set) var position = 0.0
-    /// The playhead. Each move is reported to the edits, which keep the speed target.
     private(set) var selectedFrame = 0 {
         didSet { if selectedFrame != oldValue { playheadMoved() } }
     }
-    /// Stored, so the step buttons update only at the ends, not on every frame.
+    /// Stored: updates only at the ends
     private(set) var isAtStart = true
     private(set) var isAtEnd = true
     private(set) var isPlaying = false
     private(set) var isMuted = false
-    /// Start again from the beginning at the end. Remembered between launches.
+    /// Remembered between launches
     var loops = UserDefaults.standard.bool(forKey: "PlaybackLoops") {
         didSet { UserDefaults.standard.set(loops, forKey: "PlaybackLoops") }
     }
-    /// Move the playhead with a speed keyframe dragged or nudged with the arrow keys. On by default. Remembered between launches.
+    /// Remembered between launches
     var followsMovedKeyframe = UserDefaults.standard.object(forKey: "FollowsMovedKeyframe") as? Bool ?? true {
         didSet { UserDefaults.standard.set(followsMovedKeyframe, forKey: "FollowsMovedKeyframe") }
     }
     private(set) var duration = 0.0
     private(set) var frames = VideoFrameIndex(times: [])
-    /// The edits whose speeds and skips playback follows. Read when needed, so views don't track them.
+    /// Read when needed, not tracked
     @ObservationIgnored private weak var history: EditHistory?
     private var speeds: [SpeedChange] { history?.speeds ?? [] }
     @ObservationIgnored private var player: AVPlayer?
@@ -2720,7 +2707,6 @@ final class PlaybackState {
         history?.playheadMoved(to: selectedFrame)
     }
     
-    /// While playing, play each section at its export speed, and jump over skipped ones.
     private func followSpeed() {
         guard let player, player.rate > 0 else { return }
         switch speeds.pace(at: selectedFrame) {
@@ -2735,7 +2721,6 @@ final class PlaybackState {
         }
     }
     
-    /// At the end: loop from the first played frame, or stop on the last frame.
     private func playFromStartOrStop() {
         if loops, let first = speeds.playedFrame(from: 0) {
             seek(to: first, rate: 1)
@@ -2939,8 +2924,7 @@ final class PlaybackState {
     }
 }
 
-/// Reserve room for the full frame count.
-/// The frame number. The only part of the playback bar that reads the playhead, so only it updates on every frame.
+/// The only part that reads the playhead every frame
 struct PlaybackReadout: View {
     let playback: PlaybackState
     
@@ -2981,7 +2965,6 @@ struct PlaybackControls: View {
                     .disabled(playback.isAtEnd)
                     .help("Next frame (])")
             }
-            /// The track lines up with the buttons. The handle space below hangs under it.
             PlaybackTimeline(playback: playback, history: history)
                 .alignmentGuide(VerticalAlignment.center) { $0.height - FrameTimelineSlider.handleReach }
                 .disabled(playback.frameCount < 2)
@@ -2998,8 +2981,6 @@ struct PlaybackControls: View {
     }
 }
 
-/// Jump to clicked frames and show time above the thumb while hovering or scrubbing.
-/// The track shows the speed sections and their keyframes.
 struct PlaybackTimeline: NSViewRepresentable {
     let playback: PlaybackState
     let history: EditHistory
@@ -3030,7 +3011,7 @@ struct PlaybackTimeline: NSViewRepresentable {
         slider.updateTimeBubble()
     }
     
-    /// Tall enough for the handles' click areas below the track, which sits in the slider's middle.
+    /// Fits the handles' click areas
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FrameTimelineView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 160, height: nsView.slider.intrinsicContentSize.height / 2 + FrameTimelineSlider.handleReach)
     }
@@ -3095,7 +3076,6 @@ final class FrameTimelineView: NSView {
         slider.hover(at: nil)
     }
     
-    /// An open hand and a tooltip over each handle show it can be dragged.
     override func resetCursorRects() {
         removeAllToolTips()
         for bar in slider.keyframeBars() {
@@ -3105,20 +3085,19 @@ final class FrameTimelineView: NSView {
         }
     }
     
-    /// The slider takes every click here. It decides which ones scrub, grab a keyframe, or only open the menu.
+    /// The slider takes every click and sorts them
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
         return slider
     }
 }
 
-/// Draws the keyframe bars above the slider, where they can stick out of it.
+/// Keyframe bars above the slider
 final class FrameTimelineKeyframes: NSView {
     weak var slider: FrameTimelineSlider?
     
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     
-    /// Only the parts of the keyframes outside the slider. The slider draws the rest itself, under its thumb.
     override func draw(_ dirtyRect: NSRect) {
         guard let slider else { return }
         let outside = NSBezierPath(rect: bounds)
@@ -3131,7 +3110,6 @@ final class FrameTimelineKeyframes: NSView {
     }
 }
 
-/// Draws the track with its speed sections and keyframes. The native thumb is drawn on top.
 final class FrameTimelineCell: NSSliderCell {
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         guard let slider = controlView as? FrameTimelineSlider else { return super.drawBar(inside: rect, flipped: flipped) }
@@ -3139,9 +3117,7 @@ final class FrameTimelineCell: NSSliderCell {
     }
 }
 
-/// Keep the native slider's thumb and keyboard controls, with instant mouse seeking.
-/// Clicking or dragging the track scrubs. The round handle below a keyframe selects it and drags it, without moving the playhead.
-/// With a keyframe selected, the arrow keys nudge it one frame and Delete removes it.
+/// Native thumb and keys, with instant seeking
 final class FrameTimelineSlider: NSSlider {
     weak var playback: PlaybackState?
     weak var history: EditHistory?
@@ -3153,7 +3129,7 @@ final class FrameTimelineSlider: NSSlider {
     fileprivate(set) var selectedKeyframe: Int? {
         didSet { if selectedKeyframe != oldValue { redraw() } }
     }
-    /// The handle geometry. The timeline view's height comes from it, so every handle's click area fits inside.
+    /// The view's height comes from this
     static let trackHeight: CGFloat = 12
     static let handleGap: CGFloat = 4
     static let handleRadius: CGFloat = 4.5
@@ -3163,11 +3139,10 @@ final class FrameTimelineSlider: NSSlider {
     private var trackHeight: CGFloat { Self.trackHeight }
     private var scrubbing = false
     private var hovering = false
-    /// The keyframe being dragged and its frame now. Like the native thumb, a drag changes only the timeline until release.
+    /// Like the thumb: the model changes on release
     private var drag: (index: Int, frame: Int)? {
         didSet { redraw() }
     }
-    /// The keyframes as drawn: the model's, with a dragged keyframe where it is now.
     private var shownSpeeds: [SpeedChange] {
         guard let drag, speeds.indices.contains(drag.index) else { return speeds }
         var shown = speeds
@@ -3216,8 +3191,7 @@ final class FrameTimelineSlider: NSSlider {
         set { }
     }
     
-    /// Selecting gives the keyboard to the timeline view, so the slider's thumb never shows focus.
-    /// Deselecting gives it back to the window.
+    /// The thumb never shows focus
     func select(_ index: Int?) {
         selectedKeyframe = index
         history?.selectedSpeedChange = index
@@ -3235,7 +3209,7 @@ final class FrameTimelineSlider: NSSlider {
         history?.selectedSpeedChange = nil
     }
     
-    /// A faded keyframe under the cursor in the space below the track, where a click adds one.
+    /// Faded keyframe where a click adds one
     var phantomFrame: Int? {
         didSet {
             guard phantomFrame != oldValue else { return }
@@ -3250,7 +3224,6 @@ final class FrameTimelineSlider: NSSlider {
         return (point.y - trackMidY) * (isFlipped ? 1 : -1) > trackHeight / 2
     }
     
-    /// The frame a click at this point would add a keyframe at, if it's free.
     private func newKeyframeFrame(at point: NSPoint) -> Int? {
         guard isInLane(point), keyframe(at: point) == nil else { return nil }
         let frame = frame(atX: point.x)
@@ -3351,7 +3324,7 @@ final class FrameTimelineSlider: NSSlider {
         return knob
     }
     
-    /// The bubble shows one time: a dragged keyframe first, then the hover preview, then the thumb while hovering or scrubbing.
+    /// One time: dragged keyframe, hover, then thumb
     private var bubbleSubject: (seconds: Double, anchor: NSRect)? {
         guard isEnabled, let playback else { return nil }
         let keyframe = drag?.frame ?? phantomFrame
@@ -3404,8 +3377,7 @@ final class FrameTimelineSlider: NSSlider {
         return Int((min(1, max(0, (x - travel.minX) / max(1, travel.width))) * maxValue).rounded())
     }
     
-    /// The track: one colored section per pace, the played part solid, and a bar at each keyframe.
-    /// Each speed step is one step from blue toward red. Skipped sections are gray.
+    /// One step from blue toward red per speed. Skipped is gray
     static func color(for pace: SpeedChange.Pace) -> NSColor {
         guard case .speed(let speed) = pace else { return .systemGray }
         let steps = SpeedChange.steps
@@ -3416,7 +3388,7 @@ final class FrameTimelineSlider: NSSlider {
     }
     
     func drawTrack(centeredAt midY: CGFloat) {
-        /// The track spans the thumb's travel, so frame 0 sits at its start and the last frame at its end.
+        /// Spans the thumb's travel
         let start = x(forValue: 0)
         let track = NSRect(x: start, y: midY - trackHeight / 2, width: x(forValue: maxValue) - start, height: trackHeight)
         /// The video plays at 1× until the first keyframe.
@@ -3427,8 +3399,6 @@ final class FrameTimelineSlider: NSSlider {
              right: index + 1 < starts.count ? x(forValue: Double(starts[index + 1].frame)) : track.maxX)
         }
         
-        /// The color says the speed, from blue at 1× to red at 10×.
-        /// The played part is solid and the rest is faded, like the native slider.
         let playhead = x(forValue: doubleValue)
         NSGraphicsContext.saveGraphicsState()
         NSBezierPath(roundedRect: track, xRadius: 3, yRadius: 3).addClip()
@@ -3442,7 +3412,6 @@ final class FrameTimelineSlider: NSSlider {
         }
         NSGraphicsContext.restoreGraphicsState()
         
-        /// Speed labels, where a section is wide enough. White on the played part.
         for (index, start) in starts.enumerated() where edges[index].right - edges[index].left > 30 {
             let center = (edges[index].left + edges[index].right) / 2
             let label = NSAttributedString(
@@ -3455,7 +3424,7 @@ final class FrameTimelineSlider: NSSlider {
             label.draw(at: NSPoint(x: center - size.width / 2, y: midY - size.height / 2))
         }
         
-        /// The keyframes' parts inside the slider, drawn before the thumb so it stays on top.
+        /// Before the thumb, so it stays on top
         for bar in keyframeShapes() {
             Self.drawKeyframe(line: bar.line, handle: bar.handle, style: bar.style)
         }
@@ -3463,8 +3432,6 @@ final class FrameTimelineSlider: NSSlider {
     
     enum KeyframeStyle { case normal, selected, phantom }
     
-    /// One shape per keyframe with a white outline: black, the accent color with a larger handle when selected, or faded as a preview.
-    /// The outline goes behind, then the fill covers the joint between line and handle.
     static func drawKeyframe(line: NSRect, handle: NSRect, style: KeyframeStyle) {
         let shape = NSBezierPath(roundedRect: line, xRadius: line.width / 2, yRadius: line.width / 2)
         shape.append(NSBezierPath(ovalIn: style == .selected ? handle.insetBy(dx: -1.5, dy: -1.5) : handle))
@@ -3481,7 +3448,6 @@ final class FrameTimelineSlider: NSSlider {
         keyframeLayer?.needsDisplay = true
     }
     
-    /// Redraw, and move the open-hand areas and tooltips to the keyframes' new places.
     func keyframesChanged() {
         redraw()
         if let container = superview { window?.invalidateCursorRects(for: container) }
@@ -3489,7 +3455,7 @@ final class FrameTimelineSlider: NSSlider {
     
     private var trackMidY: CGFloat { (cell as? NSSliderCell)?.barRect(flipped: isFlipped).midY ?? bounds.midY }
     
-    /// A line marks where each keyframe's section starts, with a round handle below the track to grab it. In slider coordinates.
+    /// In slider coordinates
     func keyframeBars() -> [(line: NSRect, handle: NSRect, selected: Bool)] {
         shownSpeeds.enumerated().map { index, keyframe in
             let shape = keyframeShape(at: keyframe.frame)
@@ -3523,7 +3489,7 @@ final class FrameTimelineSlider: NSSlider {
         return abs(point.y - trackMidY) <= trackHeight / 2 || keyframe(at: point) != nil
     }
     
-    /// The keyframe whose round handle is under the point, with a little margin. The track and the thumb always scrub.
+    /// The track and thumb always scrub
     private func keyframe(at point: NSPoint) -> Int? {
         guard let sliderCell = cell as? NSSliderCell, !sliderCell.knobRect(flipped: isFlipped).contains(point) else { return nil }
         guard abs(point.y - trackMidY) > trackHeight / 2 else { return nil }
@@ -3533,9 +3499,7 @@ final class FrameTimelineSlider: NSSlider {
             .min { abs(bars[$0].handle.midX - point.x) < abs(bars[$1].handle.midX - point.x) }
     }
     
-    /// Select a keyframe and follow the mouse until release. One drag is one undo step.
-    /// Frames snap to whole numbers. Holding Option moves ten times slower.
-    /// With the Speed menu option on, the thumb follows the keyframe like scrubbing, and playback resumes on release.
+    /// One drag, one undo step. Option moves ten times slower
     private func dragKeyframe(_ index: Int, from event: NSEvent) {
         guard speeds.indices.contains(index), let frameCount = playback?.frameCount else { return }
         let follows = playback?.followsMovedKeyframe == true
@@ -3575,7 +3539,7 @@ final class FrameTimelineSlider: NSSlider {
         drag = nil
     }
     
-    /// Move a keyframe between its neighbors. The timeline updates right away, before SwiftUI passes the new keyframes back.
+    /// Updates before SwiftUI passes the keyframes back
     private func moveKeyframe(_ index: Int, to frame: Int) {
         guard let history, let playback else { return }
         let moved = history.speeds.moving(index, to: frame, frameCount: playback.frameCount)
@@ -3584,7 +3548,6 @@ final class FrameTimelineSlider: NSSlider {
         speeds = moved
     }
     
-    /// One frame left or right. With the Speed menu option on, the playhead follows.
     private func nudgeKeyframe(_ index: Int, by amount: Int) {
         moveKeyframe(index, to: speeds[index].frame + amount)
         if playback?.followsMovedKeyframe == true { showFrame(speeds[index].frame) }
@@ -3604,8 +3567,7 @@ final class FrameTimelineSlider: NSSlider {
         select(nil)
     }
     
-    /// The arrows nudge the selected keyframe, Delete removes it, and Escape deselects it.
-    /// Returns false for other keys.
+    /// False for other keys
     func handleKeyframeKey(_ event: NSEvent) -> Bool {
         guard let index = selectedKeyframe, speeds.indices.contains(index) else { return false }
         switch event.keyCode {
@@ -3626,7 +3588,6 @@ final class FrameTimelineSlider: NSSlider {
         let clickedIndex = keyframe(at: point)
         let clickedFrame = clickedIndex.map { speeds[$0].frame } ?? frame(atX: point.x)
         
-        /// One item per speed, then Skip, with a check on the section's current pace.
         let current = speeds.pace(at: clickedFrame)
         for pace in SpeedChange.paces {
             if pace == .skip { menu.addItem(.separator()) }
@@ -4292,9 +4253,7 @@ final class VideoCanvasView: NSView {
     func positionVideo(in imageFrame: CGRect, retained: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        /// Show the export background only on padded sides, as strips along the crop's edges.
-        /// Each strip reaches a point under the media, so no gap opens where they meet.
-        /// An inset crop gets no strips, so nothing is drawn along its edges.
+        /// Background strips on padded sides, reaching under the media
         let cropFrame = CGRect(x: imageFrame.minX + retained.minX * scale, y: imageFrame.minY + retained.minY * scale, width: retained.width * scale, height: retained.height * scale)
         fillLayer.frame = cropFrame
         let fillBounds = CGRect(origin: .zero, size: cropFrame.size)
@@ -4444,7 +4403,7 @@ final class CropOverlayView: NSView {
     private var dragCrop = CropMargins()
     private var activeHandle: Handle?
     private var moving = false
-    /// The cursor the drag started with. It stays until release, even when the pointer gets ahead of the edge.
+    /// Kept until release
     private var dragCursor: NSCursor?
     var editingEnabled = true
     var history: EditHistory?
@@ -4786,7 +4745,7 @@ enum ImageExporter {
         let maximum = CGFloat(CropMargins.maximumDimension)
         guard crop.width >= 1, crop.height >= 1, crop == crop.integral, crop.width <= maximum, crop.height <= maximum,
               outputSize.width >= 1, outputSize.height >= 1, outputSize.width <= maximum, outputSize.height <= maximum else { throw ImageError.invalidCrop }
-        /// Rendering keeps the original's depth and colors, with HDR in half floats.
+        /// HDR in half floats
         let format: CIFormat = source.isHDR ? .RGBAh : (source.image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8)
         let colorSpace = source.image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let cropped: CGImage
@@ -4803,9 +4762,7 @@ enum ImageExporter {
         }
         let sized: CGImage
         if outputSize != crop.size {
-            /// Smooth bilinear resampling, like Figma's Basic. Sharpening filters such as Lanczos ring around alpha edges and shadows.
-            /// Halve first while shrinking past one half, so every source pixel is averaged.
-            /// The edges are extended so they don't fade.
+            /// Bilinear, halving first: Lanczos rings around alpha edges
             let outputBounds = CGRect(origin: .zero, size: outputSize)
             var resized = CIImage(cgImage: cropped).clampedToExtent().samplingLinear()
             var scaleX = outputSize.width / crop.width
@@ -4991,7 +4948,6 @@ enum VideoContainer: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// From this frame until the next change, the video plays at this pace.
 struct SpeedChange: Equatable, Sendable {
     var frame: Int
     var pace: Pace
@@ -5031,13 +4987,12 @@ extension Array where Element == SpeedChange {
         return changes
     }
     
-    /// The first frame from here on that plays. Nil when the rest is skipped.
+    /// Nil when the rest is skipped
     func playedFrame(from frame: Int) -> Int? {
         if pace(at: frame) != .skip { return frame }
         return first(where: { $0.frame > frame && $0.pace != .skip })?.frame
     }
     
-    /// Start a new section at this frame, at the pace it already plays at.
     func splitting(at frame: Int) -> [SpeedChange] {
         guard frame > 0, !contains(where: { $0.frame == frame }) else { return self }
         var changes = self
@@ -5097,8 +5052,7 @@ struct CropVideoColor: Sendable {
     }
 }
 
-/// Crop, resize and speed up the video, then encode it into an MP4 or MOV file.
-/// Audio is copied untouched, unless a speed change or the container needs it re-encoded.
+/// Audio copied untouched unless speed or container needs re-encoding
 enum VideoExporter {
     /// Read the video’s size and rotation so the crop matches what you see.
     static func geometry(for asset: AVAsset) async throws -> (track: AVAssetTrack, bounds: CGRect, transform: CGAffineTransform) {
@@ -5199,11 +5153,10 @@ enum VideoExporter {
         /// Fill the space around the video with the chosen export color.
         instruction.backgroundColor = NSColor(fill.color).cgColor
         
-        /// Use the original frame rate and colors. Faster sections keep that frame rate by dropping frames.
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
         composition.instructions = [instruction]
         composition.renderSize = outputSize
-        /// Frames follow the fixed frame rate, not the source's samples, so faster sections drop frames.
+        /// Fixed frame rate: faster sections drop frames
         if speeding { composition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
         if color.isHDR {
             /// Keep the video in HDR.
@@ -5301,7 +5254,6 @@ enum VideoExporter {
                 audioTransfers.append((output: copy.output, input: copy.input))
             }
         } else if !audioTracks.isEmpty {
-            /// A speed change, or audio the container can't hold: decode, keep the pitch, and encode as AAC.
             let decoded: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
                 AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
