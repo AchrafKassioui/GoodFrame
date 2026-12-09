@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 25 Nov 2026
+ Updated 9 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -3270,12 +3270,15 @@ final class FrameTimelineSlider: NSSlider {
             dragKeyframe(index, from: event)
             return
         }
+        /// Adding a keyframe drags it right away. Both are one undo step.
         if isInLane(point) {
-            if let frame = newKeyframeFrame(at: point), let history {
-                history.splitSpeed(at: frame)
-                phantomFrame = nil
-                select(history.selectedSpeedIndex)
-            }
+            guard let frame = newKeyframeFrame(at: point), let history else { return }
+            history.begin()
+            history.splitSpeed(at: frame)
+            phantomFrame = nil
+            speeds = history.speeds
+            if let index = history.selectedSpeedIndex { dragKeyframe(index, from: event) } else { select(nil) }
+            history.end()
             return
         }
         guard accepts(point) else { return }
