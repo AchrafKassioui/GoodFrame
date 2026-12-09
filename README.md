@@ -12,7 +12,7 @@ Good Frame is a Mac app for cropping, cutting, speeding, and encoding videos and
 ## Install
 
 - **Download:** get the app from [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-frame).
-- Or **Build from source:** with Xcode installed, download or clone this repository and double-click `Install.command`.
+- Or **build from source:** with Xcode installed, download or clone this repository and double-click `Install.command`.
 
 `Install.command` is a script that builds the source code with Xcode command line tools, puts the build in the user's Application folder, and opens the app. If the app is running, the script asks before quitting it, and cancels if the answer is no.
 
@@ -34,7 +34,7 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ### 1.7.3
 
-- A resize cursor is now maintained until the drag ends.
+- Resize cursor is now maintained until the drag ends.
 
 ### 1.7.2
 
@@ -74,7 +74,7 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ### 1.2
 
-- Step through videos frame by frame.
+- Step through videos frame by frame (keyboard: `[` and `]`).
 - Export the current video frame as PNG or JPEG, with HDR support.
 - Copy images directly from the export window.
 - Drag exported files using the proxy icon (title bar file icon).
