@@ -17,4 +17,4 @@ Build/
 .DS_Store
 
 # Local release helper.
-Zip.command
+Release.command
