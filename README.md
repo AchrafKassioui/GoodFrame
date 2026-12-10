@@ -24,6 +24,11 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ## Change Log
 
+### 1.7.6
+
+- Keyframes move only after 3 points of drag, to prevent accidental edits after click.
+- Timeline takes the canvas width.
+
 ### 1.7.5
 
 - Add and drag a new time keyframe with the same click.

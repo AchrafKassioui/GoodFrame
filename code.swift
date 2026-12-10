@@ -73,7 +73,8 @@ enum CropCursors {
 struct CropWorkspaceLayout {
     let size: CGSize
     let playbackHeight: CGFloat
-    var playbackWidth: CGFloat { max(240, min(650, size.width - 48)) }
+    /// The timeline spans the canvas, 24 points from each side
+    var playbackWidth: CGFloat { max(240, size.width - 48) }
     var playbackCenter: CGPoint { CGPoint(x: size.width / 2, y: size.height - 20 - playbackHeight / 2) }
     var framingInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 0, bottom: playbackHeight + 40, right: 0) }
 }
@@ -3029,6 +3030,8 @@ final class FrameTimelineView: NSView {
     
     override init(frame: NSRect) {
         super.init(frame: frame)
+        /// Clipped, so a narrower timeline leaves no old track behind
+        slider.clipsToBounds = true
         addSubview(slider)
         keyframes.slider = slider
         slider.keyframeLayer = keyframes
@@ -3502,6 +3505,9 @@ final class FrameTimelineSlider: NSSlider {
             .min { abs(bars[$0].handle.midX - point.x) < abs(bars[$1].handle.midX - point.x) }
     }
     
+    /// A click that moves less than this only selects
+    static let dragThreshold: CGFloat = 3
+    
     /// One drag, one undo step. Option moves ten times slower
     private func dragKeyframe(_ index: Int, from event: NSEvent) {
         guard speeds.indices.contains(index), let frameCount = playback?.frameCount else { return }
@@ -3521,14 +3527,19 @@ final class FrameTimelineSlider: NSSlider {
             updateTimeBubble()
         }
         
-        /// Follow the mouse. Only the timeline and the playhead change.
+        /// Follow the mouse once it has moved past the threshold, from there. Only the timeline and the playhead change.
         var position = Double(start)
-        var lastX = convert(event.locationInWindow, from: nil).x
+        let pressX = convert(event.locationInWindow, from: nil).x
+        var lastX: CGFloat?
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
             let x = convert(next.locationInWindow, from: nil).x
+            guard let previousX = lastX else {
+                if abs(x - pressX) >= Self.dragThreshold { lastX = x }
+                continue
+            }
             let knob = (cell as? NSSliderCell)?.knobThickness ?? 20
             let pointsPerFrame = (bounds.width - knob) / CGFloat(max(1, maxValue)) * (next.modifierFlags.contains(.option) ? 10 : 1)
-            position += Double((x - lastX) / max(0.01, pointsPerFrame))
+            position += Double((x - previousX) / max(0.01, pointsPerFrame))
             lastX = x
             let frame = speeds.moving(index, to: Int(position.rounded()), frameCount: frameCount)[index].frame
             guard frame != drag?.frame else { continue }
