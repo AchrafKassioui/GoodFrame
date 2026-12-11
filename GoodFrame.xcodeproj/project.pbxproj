@@ -3,23 +3,10 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 70;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		C100000000000000000000B0 /* appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000000A0 /* appearance.swift */; };
-		C100000000000000000001B0 /* menus.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000001A0 /* menus.swift */; };
-		C100000000000000000002B0 /* editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000002A0 /* editor.swift */; };
-		C100000000000000000003B0 /* inspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000003A0 /* inspector.swift */; };
-		C100000000000000000004B0 /* history.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000004A0 /* history.swift */; };
-		C100000000000000000005B0 /* crop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000005A0 /* crop.swift */; };
-		C100000000000000000006B0 /* playback.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000006A0 /* playback.swift */; };
-		C100000000000000000007B0 /* timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000007A0 /* timeline.swift */; };
-		C100000000000000000008B0 /* canvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000008A0 /* canvas.swift */; };
-		C100000000000000000009B0 /* overlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000009A0 /* overlay.swift */; };
-		C100000000000000000010B0 /* images.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000010A0 /* images.swift */; };
-		C100000000000000000011B0 /* encoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000011A0 /* encoding.swift */; };
-		C100000000000000000012B0 /* export.swift in Sources */ = {isa = PBXBuildFile; fileRef = C100000000000000000012A0 /* export.swift */; };
 		C00000000000000000000001 /* Good Frame Sample.mov in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000002 /* Good Frame Sample.mov */; };
 		C00000000000000000000003 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C00000000000000000000004 /* Localizable.xcstrings */; };
 		D10000000000000000000003 /* Credits.rtf in Resources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* Credits.rtf */; };
@@ -31,19 +18,6 @@
 
 /* Begin PBXFileReference section */
 		A00000000000000000000009 /* Good Frame.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Good Frame.app"; sourceTree = BUILT_PRODUCTS_DIR; };
-		C100000000000000000000A0 /* appearance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = appearance.swift; sourceTree = "<group>"; };
-		C100000000000000000001A0 /* menus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = menus.swift; sourceTree = "<group>"; };
-		C100000000000000000002A0 /* editor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = editor.swift; sourceTree = "<group>"; };
-		C100000000000000000003A0 /* inspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = inspector.swift; sourceTree = "<group>"; };
-		C100000000000000000004A0 /* history.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = history.swift; sourceTree = "<group>"; };
-		C100000000000000000005A0 /* crop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = crop.swift; sourceTree = "<group>"; };
-		C100000000000000000006A0 /* playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = playback.swift; sourceTree = "<group>"; };
-		C100000000000000000007A0 /* timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = timeline.swift; sourceTree = "<group>"; };
-		C100000000000000000008A0 /* canvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = canvas.swift; sourceTree = "<group>"; };
-		C100000000000000000009A0 /* overlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = overlay.swift; sourceTree = "<group>"; };
-		C100000000000000000010A0 /* images.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = images.swift; sourceTree = "<group>"; };
-		C100000000000000000011A0 /* encoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = encoding.swift; sourceTree = "<group>"; };
-		C100000000000000000012A0 /* export.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = export.swift; sourceTree = "<group>"; };
 		C00000000000000000000002 /* Good Frame Sample.mov */ = {isa = PBXFileReference; lastKnownFileType = video.quicktime; path = "Good Frame Sample.mov"; sourceTree = "<group>"; };
 		C00000000000000000000004 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		D10000000000000000000004 /* Credits.rtf */ = {isa = PBXFileReference; lastKnownFileType = text.rtf; path = Credits.rtf; sourceTree = "<group>"; };
@@ -55,6 +29,10 @@
 		DE1E5603308FE54800696E8D /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
 		DEA368B73086657A00015C4D /* entry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = entry.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		DE0C6B8230CB7DEB00CF9948 /* Code */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Code; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A0000000000000000000000C /* Frameworks */ = {
@@ -74,19 +52,7 @@
 				DEA368B73086657A00015C4D /* entry.swift */,
 				D10000000000000000000004 /* Credits.rtf */,
 				D10000000000000000000005 /* Version.xcconfig */,
-				C100000000000000000000A0 /* appearance.swift */,
-				C100000000000000000001A0 /* menus.swift */,
-				C100000000000000000002A0 /* editor.swift */,
-				C100000000000000000003A0 /* inspector.swift */,
-				C100000000000000000004A0 /* history.swift */,
-				C100000000000000000005A0 /* crop.swift */,
-				C100000000000000000006A0 /* playback.swift */,
-				C100000000000000000007A0 /* timeline.swift */,
-				C100000000000000000008A0 /* canvas.swift */,
-				C100000000000000000009A0 /* overlay.swift */,
-				C100000000000000000010A0 /* images.swift */,
-				C100000000000000000011A0 /* encoding.swift */,
-				C100000000000000000012A0 /* export.swift */,
+				DE0C6B8230CB7DEB00CF9948 /* Code */,
 				DE1E5601308BBC3900696E8D /* Media.xcassets */,
 				DE0E75CA308AA81F007C9F33 /* GoodFrame.icon */,
 				C00000000000000000000002 /* Good Frame Sample.mov */,
@@ -120,6 +86,9 @@
 			);
 			dependencies = (
 			);
+			fileSystemSynchronizedGroups = (
+				DE0C6B8230CB7DEB00CF9948 /* Code */,
+			);
 			name = GoodFrame;
 			productName = GoodFrame;
 			productReference = A00000000000000000000009 /* Good Frame.app */;
@@ -132,7 +101,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2710;
+				LastUpgradeCheck = 2720;
 			};
 			buildConfigurationList = A00000000000000000000002 /* Build configuration list for PBXProject "GoodFrame" */;
 			compatibilityVersion = "Xcode 14.0";
@@ -174,19 +143,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				DEA368B83086657B00015C4D /* entry.swift in Sources */,
-				C100000000000000000000B0 /* appearance.swift in Sources */,
-				C100000000000000000001B0 /* menus.swift in Sources */,
-				C100000000000000000002B0 /* editor.swift in Sources */,
-				C100000000000000000003B0 /* inspector.swift in Sources */,
-				C100000000000000000004B0 /* history.swift in Sources */,
-				C100000000000000000005B0 /* crop.swift in Sources */,
-				C100000000000000000006B0 /* playback.swift in Sources */,
-				C100000000000000000007B0 /* timeline.swift in Sources */,
-				C100000000000000000008B0 /* canvas.swift in Sources */,
-				C100000000000000000009B0 /* overlay.swift in Sources */,
-				C100000000000000000010B0 /* images.swift in Sources */,
-				C100000000000000000011B0 /* encoding.swift in Sources */,
-				C100000000000000000012B0 /* export.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -25,7 +25,7 @@ enum ExportFormat: String, CaseIterable, Identifiable {
 }
 
 /// The crop and encoding settings saved for each undo step.
-struct CropEdit: Equatable {
+struct CropEdit: Equatable, Codable {
     var crop = CropMargins()
     var encoding = EncodingSettings()
     var imageEncoding = ImageEncodingSettings()

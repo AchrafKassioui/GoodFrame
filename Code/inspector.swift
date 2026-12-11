@@ -552,7 +552,7 @@ struct CropExportFooter: View {
                     /// Show progress and file size in the space occupied by the export button.
                     VStack(spacing: 3) {
                         HStack {
-                            Text(state.indeterminate ? "Exporting…" : (progress >= 0.99 ? "Finalizing…" : "Exporting \(Int(progress * 100))%"))
+                            Text(state.indeterminate ? "Exporting…" : (progress >= 0.99 ? "Finalizing…" : "Exporting \(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))"))
                             Spacer(minLength: 4)
                             Text(state.bytes, format: .byteCount(style: .file).locale(CropFormatting.locale))
                         }

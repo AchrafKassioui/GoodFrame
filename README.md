@@ -24,6 +24,11 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ## Change Log
 
+### 1.8
+
+- Save edits to a file. Good Frame files are packages that appear as a single `.goodframe` file in macOS. The package includes a copy of the original media and the edits in a JSON format.
+- The single `code.swift` file was split into multiple files.
+
 ### 1.7.6
 
 - Keyframes move only after 3 points of drag, to prevent accidental edits after click.

@@ -16,8 +16,8 @@ import ImageIO
 import CoreImage
 
 /// PNG keeps transparency. JPEG uses a background color and a quality setting.
-struct ImageEncodingSettings: Equatable, Sendable {
-    enum Format: String, CaseIterable, Sendable {
+struct ImageEncodingSettings: Equatable, Sendable, Codable {
+    enum Format: String, CaseIterable, Sendable, Codable {
         case png = "PNG"
         case jpeg = "JPEG"
         var contentType: UTType { self == .png ? .png : .jpeg }
@@ -30,7 +30,7 @@ struct ImageEncodingSettings: Equatable, Sendable {
 }
 
 /// Fill color for JPEG and video exports.
-struct ImageBackground: Equatable, Sendable {
+struct ImageBackground: Equatable, Sendable, Codable {
     var red = 1.0
     var green = 1.0
     var blue = 1.0
@@ -239,7 +239,7 @@ struct ImageQualityControls: View {
             HStack {
                 Text("Quality")
                 Spacer()
-                Text("\(Int((history.imageEncoding.quality * 100).rounded()))%")
+                Text(history.imageEncoding.quality, format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit()
                 CropResetButton("Reset Quality") { history.imageEncoding.quality = ImageEncodingSettings().quality }
             }

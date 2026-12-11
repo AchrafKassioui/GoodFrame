@@ -15,8 +15,8 @@ import UniformTypeIdentifiers
 import VideoToolbox
 
 /// The codec and bitrate used for export.
-struct EncodingSettings: Sendable, Equatable {
-    enum Codec: String, CaseIterable, Identifiable, Sendable {
+struct EncodingSettings: Sendable, Equatable, Codable {
+    enum Codec: String, CaseIterable, Identifiable, Sendable, Codable {
         case h264 = "H.264"
         case hevc = "HEVC"
         
@@ -37,7 +37,7 @@ struct EncodingSettings: Sendable, Equatable {
 }
 
 /// The exported file. MOV keeps Apple metadata such as Retina sizing. MP4 plays everywhere on the web.
-enum VideoContainer: String, CaseIterable, Identifiable, Sendable {
+enum VideoContainer: String, CaseIterable, Identifiable, Sendable, Codable {
     case mp4 = "MP4"
     case mov = "MOV"
     
@@ -53,7 +53,7 @@ enum VideoContainer: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct SpeedChange: Equatable, Sendable {
+struct SpeedChange: Equatable, Sendable, Codable {
     var frame: Int
     var pace: Pace
     

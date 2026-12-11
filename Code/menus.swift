@@ -73,6 +73,7 @@ final class CropWindowRegistry {
 struct CropWindowActions {
     var open: () -> Void
     var close: () -> Void
+    var save: () -> Void
     var export: () -> Void
     var fit: () -> Void
     var actualSize: () -> Void
@@ -83,6 +84,9 @@ struct CropWindowActions {
     var resetCrop: () -> Void
     var matchBitrate: () -> Void
     var canOpen: Bool
+    var canSave: Bool
+    /// Saving again needs no panel
+    var savesInPlace: Bool
     var canExport: Bool
     var canEdit: Bool
     var canMatchBitrate: Bool
@@ -130,10 +134,12 @@ struct CropWindowCommands: Commands {
             Button(actions?.isImage == true ? "Export Image…" : (history?.exportsFrame == true ? "Export Current Frame…" : "Export Video…")) { actions?.export() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(actions?.canExport != true)
-            Button("Save…") { CropWindowRegistry.shared.activeExport?.save(nil) }
-                .keyboardShortcut("s")
-                .disabled(CropWindowRegistry.shared.activeExport == nil)
-                .help("Save the exported file")
+            /// The export window in front saves its export. An editor window saves its .goodframe file
+            Button(CropWindowRegistry.shared.activeExport == nil && actions?.savesInPlace == true ? "Save" : "Save…") {
+                if let export = CropWindowRegistry.shared.activeExport { export.save(nil) } else { actions?.save() }
+            }
+            .keyboardShortcut("s")
+            .disabled(CropWindowRegistry.shared.activeExport == nil && actions?.canSave != true)
         }
         CommandGroup(after: .toolbar) {
             Button("Zoom In") { actions?.zoomIn() }

@@ -12,7 +12,7 @@
 import Foundation
 
 /// Crop inside the original, or add space around it.
-struct CropMargins: Equatable {
+struct CropMargins: Equatable, Codable {
     /// Limit export dimensions before allocating image or video buffers.
     static let maximumDimension = 16_384
     /// Positive field values add space. Crop calculations use inward margins.

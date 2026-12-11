@@ -18,6 +18,10 @@ struct EditorView: View {
     let windowIdentity: UUID
     init(windowIdentity: UUID = UUID()) { self.windowIdentity = windowIdentity }
     @State private var source: SourceFile?
+    /// The .goodframe file this edit was opened from or saved to
+    @State private var goodFrameFile: URL?
+    @State private var savedEdit = CropEdit()
+    @State private var saveError: String?
     @State private var pastedMediaFile: PastedMediaFile?
     @Environment(\.openWindow) private var openWindow
     @State private var player: AVPlayer?
@@ -52,6 +56,7 @@ struct EditorView: View {
     @State private var exportError: String?
     
     private var loaded: Bool { source != nil }
+    private var unsaved: Bool { loaded && history.value != savedEdit }
     /// An empty editor can receive a Finder file. Occupied editors let SwiftUI open another scene.
     private var incomingFileEvents: Set<String> { !loaded && !busy ? ["*"] : [] }
     private var isImage: Bool { imageSource != nil }
@@ -117,10 +122,10 @@ struct EditorView: View {
         }
         .environment(\.locale, CropFormatting.locale)
         /// Get the product name from project settings and display in title bar
-        .navigationTitle(source?.url.lastPathComponent ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""))
+        .navigationTitle(goodFrameFile?.deletingPathExtension().lastPathComponent ?? source?.url.lastPathComponent ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""))
         .background {
             EditorToolbar(
-                zoom: $zoom, fit: $fit, loaded: loaded, busy: busy,
+                zoom: $zoom, fit: $fit, loaded: loaded, busy: busy, edited: unsaved,
                 canUndo: history.canUndo, canRedo: history.canRedo, previewOnly: previewOnly,
                 open: openMedia, undo: undoEdit, redo: redoEdit,
                 preview: { previewOnly.toggle() }, inspector: toggleInspector,
@@ -143,24 +148,26 @@ struct EditorView: View {
         .onChange(of: history.exportsFrame) {
             if history.exportsFrame { playback.pause() }
         }
-        .alert("Could Not Open File", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+        .alert("Could Not Open File", isPresented: isShown($openError)) {
             Button("OK", role: .cancel) { openError = nil }
         } message: {
             Text(openError ?? "")
         }
-        .alert("Could Not Export File", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
+        .alert("Could Not Save File", isPresented: isShown($saveError)) {
+            Button("OK", role: .cancel) { saveError = nil }
+        } message: {
+            Text(saveError ?? "")
+        }
+        .alert("Could Not Export File", isPresented: isShown($exportError)) {
             Button("OK", role: .cancel) { exportError = nil }
         } message: {
             Text(exportError ?? "")
         }
-        /// Ask before closing a window that is exporting.
-        .dismissalConfirmationDialog("Cancel Export and Close?", shouldPresent: busy) {
-            Button("Keep Exporting", role: .cancel) { }
-            Button("Cancel Export and Close", role: .destructive) {
-                exportTask?.cancel()
-            }
+        /// Ask before closing a window that is exporting, or has unsaved changes.
+        .dismissalConfirmationDialog(closeTitle, shouldPresent: busy || unsaved) {
+            closeActions
         } message: {
-            Text("The unfinished export will be discarded.")
+            Text(closeMessage)
         }
         .onAppear {
             _ = ExportTemporaryStorage.shared
@@ -170,6 +177,29 @@ struct EditorView: View {
         .onDisappear {
             exportTask?.cancel()
             CropWindowRegistry.shared.setExporting(false, window: windowIdentity)
+        }
+    }
+    
+    /// An alert shows while its message is set
+    private func isShown(_ message: Binding<String?>) -> Binding<Bool> {
+        Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })
+    }
+    
+    private var closeTitle: LocalizedStringKey { busy ? "Cancel Export and Close?" : "Save Changes?" }
+    private var closeMessage: LocalizedStringKey {
+        busy ? "The unfinished export will be discarded." : "Save your edits and a copy of the original media in a Good Frame file."
+    }
+    
+    @ViewBuilder private var closeActions: some View {
+        if busy {
+            Button("Keep Exporting", role: .cancel) { }
+            Button("Cancel Export and Close", role: .destructive) {
+                exportTask?.cancel()
+            }
+        } else {
+            Button("Save") { saveEdit() }
+            Button("Don't Save", role: .destructive) { }
+            Button("Cancel", role: .cancel) { }
         }
     }
     
@@ -208,12 +238,12 @@ struct EditorView: View {
     /// Connect menu commands to this window.
     private var windowActions: CropWindowActions {
         CropWindowActions(
-            open: openMedia, close: closeMedia, export: exportMedia, fit: requestFit, actualSize: requestActualSize,
+            open: openMedia, close: { handleUnsavedChanges(then: closeMedia) }, save: { saveEdit() }, export: exportMedia, fit: requestFit, actualSize: requestActualSize,
             zoomIn: { requestZoomStep(increasing: true) }, zoomOut: { requestZoomStep(increasing: false) },
             preview: { previewOnly.toggle() }, inspector: toggleInspector,
             resetCrop: { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) },
             matchBitrate: { history.bitrate = originalBitrate },
-            canOpen: !busy, canExport: canExport, canEdit: loaded && !busy, canMatchBitrate: loaded && !isImage && !history.exportsFrame && !busy,
+            canOpen: !busy, canSave: loaded && !busy, savesInPlace: goodFrameFile != nil, canExport: canExport, canEdit: loaded && !busy, canMatchBitrate: loaded && !isImage && !history.exportsFrame && !busy,
             isImage: isImage, isHDR: sourceIsHDR, bitrateRange: EncodingSettings.bitrateRange(for: sourceMbps),
             previewing: previewOnly, inspecting: showInspector)
     }
@@ -246,7 +276,7 @@ struct EditorView: View {
     /// Choose an image or video to crop.
     private func openMedia() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .video] + ImageSource.supportedTypes
+        panel.allowedContentTypes = [.movie, .video, GoodFrameFile.type] + ImageSource.supportedTypes
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
         loadMedia(selectedURL)
@@ -271,6 +301,7 @@ struct EditorView: View {
         player = nil
         imageSource = nil
         source = nil
+        goodFrameFile = nil
         pastedMediaFile?.remove()
         pastedMediaFile = nil
         sourceSize = .zero
@@ -284,26 +315,51 @@ struct EditorView: View {
         zoom = 1
         fit = true
         history.reset(CropEdit())
+        savedEdit = history.value
         exportState.message = nil
     }
     
-    /// Open the file, read its size, and show the inspector.
+    /// Unsaved changes are saved or discarded first, or the new file isn't opened
     private func loadMedia(_ selectedURL: URL, pastedFile: PastedMediaFile? = nil) {
+        handleUnsavedChanges { openFile(selectedURL, pastedFile: pastedFile) }
+    }
+    
+    /// Asks before unsaved changes are replaced or closed
+    private func handleUnsavedChanges(then action: @escaping () -> Void) {
+        guard unsaved else { return action() }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Save Changes?")
+        alert.informativeText = String(localized: "Save your edits and a copy of the original media in a Good Frame file.")
+        alert.addButton(withTitle: String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Don't Save")).hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: saveEdit(then: action)
+        case .alertSecondButtonReturn: action()
+        default: break
+        }
+    }
+    
+    /// Open the file, read its size, and show the inspector.
+    private func openFile(_ selectedURL: URL, pastedFile: PastedMediaFile?) {
         exportState.progress = nil
         busy = true
         Task { @MainActor in
             defer { busy = false }
             do {
-                let contentType = try selectedURL.resourceValues(forKeys: [.contentTypeKey]).contentType
+                /// A .goodframe file opens the media inside it, with its saved edit
+                let file = GoodFrameFile.isGoodFrameFile(selectedURL) ? try GoodFrameFile.read(selectedURL) : nil
+                let mediaURL = file?.media ?? selectedURL
+                let contentType = try mediaURL.resourceValues(forKeys: [.contentTypeKey]).contentType
                 if contentType?.conforms(to: .image) == true {
-                    let source = try await Task.detached(priority: .userInitiated) { try ImageSource.load(selectedURL) }.value
+                    let source = try await Task.detached(priority: .userInitiated) { try ImageSource.load(mediaURL) }.value
                     player?.pause()
                     player?.replaceCurrentItem(with: nil)
                     playback.disconnect()
                     player = nil
                     imageSource = source
-                    self.source = try SourceFile(url: selectedURL)
-                    if pastedMediaFile?.url != selectedURL {
+                    self.source = try SourceFile(url: mediaURL)
+                    if pastedMediaFile?.url != mediaURL {
                         pastedMediaFile?.remove()
                         pastedMediaFile = pastedFile
                     }
@@ -315,19 +371,21 @@ struct EditorView: View {
                     sourceIsHDR = false
                     self.duration = 0
                     history.pixelStep = 1
-                    history.reset(CropEdit(crop: .fullImage(sourceSize, multiple: 1), imageEncoding: ImageEncodingSettings(format: source.type == .jpeg ? .jpeg : .png)))
+                    history.reset(file?.edit ?? CropEdit(crop: .fullImage(sourceSize, multiple: 1), imageEncoding: ImageEncodingSettings(format: source.type == .jpeg ? .jpeg : .png)))
+                    goodFrameFile = file == nil ? nil : selectedURL
+                    savedEdit = history.value
                     fit = true
                     cameraRequest += 1
                     previewOnly = false
                     exportState.message = nil
                     return
                 }
-                let asset = AVURLAsset(url: selectedURL)
+                let asset = AVURLAsset(url: mediaURL)
                 let geometry = try await VideoExporter.geometry(for: asset)
                 let duration = try await asset.load(.duration).seconds
                 let frameRate = try await geometry.track.load(.nominalFrameRate)
                 let dataRate = try await geometry.track.load(.estimatedDataRate)
-                let fileSize = try selectedURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                let fileSize = try mediaURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 let color = try await VideoExporter.colorInfo(for: geometry.track)
                 let frames = try await Task.detached(priority: .userInitiated) {
                     try VideoFrameIndex.load(asset: asset, track: geometry.track, duration: duration)
@@ -340,20 +398,22 @@ struct EditorView: View {
                 sourceSize = geometry.bounds.size
                 sourceMbps = Double(dataRate) / 1_000_000
                 sourceFPS = Double(frameRate)
-                source = try SourceFile(url: selectedURL)
-                if pastedMediaFile?.url != selectedURL {
+                source = try SourceFile(url: mediaURL)
+                if pastedMediaFile?.url != mediaURL {
                     pastedMediaFile?.remove()
                     pastedMediaFile = pastedFile
                 }
                 showInspector = true
                 player?.pause()
-                let openedPlayer = AVPlayer(url: selectedURL)
+                let openedPlayer = AVPlayer(url: mediaURL)
                 player = openedPlayer
                 playback.connect(to: openedPlayer, frames: frames, duration: duration, history: history)
                 let originalRate = originalBitrate
                 history.reset(
-                    CropEdit(
+                    file?.edit ?? CropEdit(
                         crop: .fullImage(sourceSize), encoding: EncodingSettings(codec: color.isHDR ? .hevc : settings.codec, megabitsPerSecond: originalRate)))
+                goodFrameFile = file == nil ? nil : selectedURL
+                savedEdit = history.value
                 self.duration = duration
                 fit = true
                 previewOnly = false
@@ -361,6 +421,35 @@ struct EditorView: View {
             } catch {
                 pastedFile?.remove()
                 openError = error.localizedDescription
+            }
+        }
+    }
+    
+    /// Saves to the .goodframe file, asking where the first time. The next action runs once saved
+    private func saveEdit(then next: (() -> Void)? = nil) {
+        guard loaded, !busy, let media = locateSource() else { return }
+        let destination: URL
+        if let goodFrameFile {
+            destination = goodFrameFile
+        } else {
+            let panel = NSSavePanel()
+            panel.allowedContentTypes = [GoodFrameFile.type]
+            if pastedMediaFile == nil { panel.directoryURL = media.deletingLastPathComponent() }
+            panel.nameFieldStringValue = media.deletingPathExtension().lastPathComponent
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            destination = url
+        }
+        let edit = history.value
+        Task { @MainActor in
+            do {
+                let inside = try await Task.detached(priority: .userInitiated) { try GoodFrameFile.write(edit, media: media, to: destination) }.value
+                /// From now on the window works from the copy inside, as when the file is opened
+                source = try SourceFile(url: inside)
+                goodFrameFile = destination
+                savedEdit = edit
+                next?()
+            } catch {
+                saveError = error.localizedDescription
             }
         }
     }
@@ -771,6 +860,7 @@ struct EditorToolbar: NSViewRepresentable {
     @Binding var fit: Bool
     let loaded: Bool
     let busy: Bool
+    let edited: Bool
     let canUndo: Bool
     let canRedo: Bool
     let previewOnly: Bool
@@ -872,6 +962,8 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     func update(_ actions: EditorToolbar) {
         self.actions = actions
         let enabled = actions.loaded && !actions.busy
+        /// The dot in the close button
+        window?.isDocumentEdited = actions.edited
         items[Self.openID]?.isEnabled = !actions.busy
         items[Self.undoID]?.isEnabled = actions.canUndo && !actions.busy
         items[Self.redoID]?.isEnabled = actions.canRedo && !actions.busy
