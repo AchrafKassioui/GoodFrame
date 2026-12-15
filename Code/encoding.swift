@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -185,7 +185,7 @@ enum VideoExporter {
     
     /// Export the selected crop with the chosen codec and bitrate.
     static func export(
-        source: URL, destination: URL, crop: CGRect, outputSize: CGSize, settings: EncodingSettings, speedSections: [SpeedSection] = [], fill: ImageBackground = ImageBackground(), fileSize: @escaping @Sendable (Int64) -> Void = { _ in },
+        source: URL, destination: URL, crop: CGRect, outputSize: CGSize, settings: EncodingSettings, speedSections: [SpeedSection] = [], fill: ImageBackground = ImageBackground(), metadata: [MetadataField: String] = [:], fileSize: @escaping @Sendable (Int64) -> Void = { _ in },
         progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws {
         let asset = AVURLAsset(url: source)
@@ -290,6 +290,8 @@ enum VideoExporter {
         }
         defer { sizeMonitor.cancel() }
         writer.shouldOptimizeForNetworkUse = true
+        /// The original file's metadata, with the edited fields replaced
+        writer.metadata = MediaMetadata.videoItems(try await asset.load(.metadata), replacing: metadata)
         let videoOutput = AVAssetReaderVideoCompositionOutput(
             videoTracks: [videoTrack],
             videoSettings: [

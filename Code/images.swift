@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 import AppKit
@@ -29,21 +29,34 @@ struct ImageEncodingSettings: Equatable, Sendable, Codable {
     var background = ImageBackground()
 }
 
-/// Fill color for JPEG and video exports.
+/// Fills transparent areas. Formats without transparency always use the color.
 struct ImageBackground: Equatable, Sendable, Codable {
     var red = 1.0
     var green = 1.0
     var blue = 1.0
+    /// PNG keeps transparent areas
+    var transparent = true
     
     var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
+    var cgColor: CGColor { CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [red, green, blue, 1])! }
     
     init() {}
     
-    init(_ color: Color) {
-        let converted = NSColor(color).usingColorSpace(.sRGB) ?? .white
+    init(_ color: NSColor) {
+        let converted = color.usingColorSpace(.sRGB) ?? .white
         red = converted.redComponent
         green = converted.greenComponent
         blue = converted.blueComponent
+        transparent = false
+    }
+    
+    /// Edits saved before Transparent existed open as before.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        red = try values.decode(Double.self, forKey: .red)
+        green = try values.decode(Double.self, forKey: .green)
+        blue = try values.decode(Double.self, forKey: .blue)
+        transparent = try values.decodeIfPresent(Bool.self, forKey: .transparent) ?? true
     }
 }
 
@@ -54,6 +67,8 @@ struct ImageSource: @unchecked Sendable {
     let type: UTType
     let bytes: Int64
     let colorProfileName: String?
+    /// The file's metadata dictionaries
+    var properties: [CFString: Any] = [:]
     
     var isHDR: Bool {
         image.contentHeadroom > 1 || image.colorSpace.map { CGColorSpaceUsesITUR_2100TF($0) } == true
@@ -102,7 +117,7 @@ struct ImageSource: @unchecked Sendable {
         let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
         let embeddedProfile = properties?[kCGImagePropertyProfileName] as? String
         let colorProfile = embeddedProfile ?? original.colorSpace.flatMap { NSColorSpace(cgColorSpace: $0)?.localizedName }
-        return ImageSource(image: image, type: type, bytes: Int64(bytes), colorProfileName: colorProfile)
+        return ImageSource(image: image, type: type, bytes: Int64(bytes), colorProfileName: colorProfile, properties: properties ?? [:])
     }
 }
 
@@ -122,11 +137,11 @@ enum ImageError: LocalizedError {
     }
 }
 
-/// Crop at the original pixel size and save only the image and its color profile.
+/// Crop at the original pixel size and save the image, its color profile, and the given metadata.
 enum ImageExporter {
     private static let imageContext = CIContext(options: [.cacheIntermediates: false])
     
-    static func export(source: ImageSource, destination: URL, crop: CGRect, outputSize: CGSize, settings: ImageEncodingSettings) throws {
+    static func export(source: ImageSource, destination: URL, crop: CGRect, outputSize: CGSize, settings: ImageEncodingSettings, metadata: [CFString: Any]) throws {
         try Task.checkCancellation()
         let bounds = CGRect(x: 0, y: 0, width: source.image.width, height: source.image.height)
         let maximum = CGFloat(CropMargins.maximumDimension)
@@ -170,7 +185,8 @@ enum ImageExporter {
         guard let destination = CGImageDestinationCreateWithURL(destination as CFURL, settings.format.contentType.identifier as CFString, 1, nil) else {
             throw ImageError.encodingFailed
         }
-        var properties: [CFString: Any] = [kCGImageDestinationOptimizeColorForSharing: false]
+        var properties = metadata
+        properties[kCGImageDestinationOptimizeColorForSharing] = false
         if source.isHDR {
             /// PNG stores the HDR pixels. JPEG includes an HDR gain map and an SDR image.
             properties[kCGImageDestinationEncodeRequest] = settings.format == .png
@@ -180,20 +196,29 @@ enum ImageExporter {
             properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, settings.quality))
             if source.hasTransparency || !bounds.contains(crop) {
                 /// JPEG fills transparent pixels with the selected color.
-                let background = CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [settings.background.red, settings.background.green, settings.background.blue, 1])!
-                properties[kCGImageDestinationBackgroundColor] = background
+                properties[kCGImageDestinationBackgroundColor] = settings.background.cgColor
             }
         }
+        var filled = sized
+        if settings.format == .png && !settings.background.transparent && (source.hasTransparency || !bounds.contains(crop)) {
+            /// PNG with a fill color: the transparent areas take the color.
+            let outputBounds = CGRect(x: 0, y: 0, width: sized.width, height: sized.height)
+            let fill = CIImage(color: CIColor(cgColor: settings.background.cgColor)).cropped(to: outputBounds)
+            guard let image = imageContext.createCGImage(
+                CIImage(cgImage: sized).composited(over: fill), from: outputBounds,
+                format: format, colorSpace: sized.colorSpace ?? colorSpace) else { throw ImageError.encodingFailed }
+            filled = image
+        }
         let output: CGImage
-        if source.isHDR && settings.format == .png && sized.colorSpace.map({ CGColorSpaceUsesITUR_2100TF($0) }) != true {
+        if source.isHDR && settings.format == .png && filled.colorSpace.map({ CGColorSpaceUsesITUR_2100TF($0) }) != true {
             /// PNG needs a nonlinear HDR profile to store floating-point HDR pixels.
             let colorSpace = CGColorSpace(name: CGColorSpace.itur_2100_PQ)!
             guard let rendered = imageContext.createCGImage(
-                CIImage(cgImage: sized), from: CGRect(x: 0, y: 0, width: sized.width, height: sized.height),
+                CIImage(cgImage: filled), from: CGRect(x: 0, y: 0, width: filled.width, height: filled.height),
                 format: .RGBA16, colorSpace: colorSpace) else { throw ImageError.encodingFailed }
             output = rendered
         } else {
-            output = sized
+            output = filled
         }
         CGImageDestinationAddImage(destination, output, properties as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw ImageError.encodingFailed }
@@ -224,15 +249,16 @@ struct ImageEncodingSection: View {
                 .fixedSize()
             }
             OutputSizeRow(history: history, cropSize: cropSize, loaded: loaded)
-            ImageQualityControls(history: history, hasTransparency: hasTransparency)
+            /// Above Quality, which only JPEG has, so it stays in place
+            FillColorRow(history: history, keepsTransparency: history.imageEncoding.format == .png, hasTransparency: hasTransparency)
+            ImageQualityControls(history: history)
         }
     }
 }
 
-/// JPEG quality and the fill color for transparent pixels.
+/// JPEG quality.
 struct ImageQualityControls: View {
     @Bindable var history: EditHistory
-    let hasTransparency: Bool
     
     var body: some View {
         if history.imageEncoding.format == .jpeg {
@@ -241,36 +267,84 @@ struct ImageQualityControls: View {
                 Spacer()
                 Text(history.imageEncoding.quality, format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit()
-                CropResetButton("Reset Quality") { history.imageEncoding.quality = ImageEncodingSettings().quality }
+                CropResetButton("Reset Quality", applies: history.imageEncoding.quality != ImageEncodingSettings().quality) { history.imageEncoding.quality = ImageEncodingSettings().quality }
             }
             Slider(value: $history.imageEncoding.quality, in: 0...1, step: 0.01) { editing in
                 if editing { history.begin() } else { history.end() }
             }
             .accessibilityLabel("JPEG quality")
             .help("Higher quality produces larger files")
-            if hasTransparency {
-                ExportFillControls(history: history)
-            }
         }
     }
 }
 
-/// Fill color used by JPEG and video exports.
-struct ExportFillControls: View {
+/// Transparent or a color, for transparent pixels and space added around the crop. Dimmed when there is nothing to fill.
+struct FillColorRow: View {
     @Bindable var history: EditHistory
+    let keepsTransparency: Bool
+    let hasTransparency: Bool
+    private var fill: ImageBackground { history.imageEncoding.background }
+    private var transparent: Bool { keepsTransparency && fill.transparent }
     
     var body: some View {
-        HStack(alignment: .center) {
+        HStack(spacing: 6) {
             Text("Fill Color")
             Spacer()
-            ColorPicker("Fill Color", selection: Binding(
-                get: { history.imageEncoding.background.color },
-                set: { history.imageEncoding.background = ImageBackground($0) }), supportsOpacity: false)
-            .labelsHidden()
-            .fixedSize()
-            .help("Fill transparent areas")
-            CropResetButton("Reset Fill Color") { history.imageEncoding.background = ImageBackground() }
+            Button {
+                history.imageEncoding.background.transparent = true
+            } label: {
+                TransparentSwatch(selected: transparent)
+            }
+            .buttonStyle(.plain)
+            .disabled(!keepsTransparency)
+            .help(keepsTransparency ? "Keep transparent areas" : "This format can't keep transparent areas")
+            ColorCircle(color: NSColor(fill.color), selected: !transparent) { history.imageEncoding.background = ImageBackground($0) }
+                .frame(width: 24, height: 24)
+                .help("Fill color")
+            CropResetButton("Reset Fill Color", applies: fill != ImageBackground()) { history.imageEncoding.background = ImageBackground() }
         }
+        .opacity(hasTransparency ? 1 : 0.4)
+        .disabled(!hasTransparency)
+        .help("Fills transparent areas and space added around the crop")
+    }
+}
+
+/// A checkerboard circle that stands for transparency.
+struct TransparentSwatch: View {
+    let selected: Bool
+    
+    var body: some View {
+        Canvas { context, size in
+            let cell = size.width / 4
+            for row in 0..<4 {
+                for column in 0..<4 where (row + column).isMultiple(of: 2) {
+                    context.fill(Path(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell)), with: .color(.gray.opacity(0.45)))
+                }
+            }
+        }
+        .background(.white)
+        .clipShape(Circle())
+        .overlay { Circle().strokeBorder(.separator, lineWidth: 1) }
+        .padding(5)
+        .overlay { Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 2) }
+        .frame(width: 24, height: 24)
+        .contentShape(Circle())
+    }
+}
+
+/// A color circle that opens the color panel.
+struct ColorCircle: NSViewRepresentable {
+    let color: NSColor
+    var selected = false
+    let changed: (NSColor) -> Void
+    
+    func makeNSView(context: Context) -> ColorCircleWell { ColorCircleWell() }
+    
+    func updateNSView(_ well: ColorCircleWell, context: Context) {
+        well.color = color
+        well.selected = selected
+        well.isEnabled = context.environment.isEnabled
+        well.changed = changed
     }
 }
 

@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 import AppKit
@@ -33,6 +33,8 @@ struct CropEdit: Equatable, Codable {
     var speeds: [SpeedChange] = []
     /// Nil: the crop's own size
     var outputWidth: Int? = nil
+    /// Edited fields only. Empty text removes the field. Nil when nothing is edited
+    var metadata: [MetadataField: String]? = nil
 }
 
 extension CGSize {
@@ -59,13 +61,15 @@ final class EditHistory {
     private var currentImageEncoding = ImageEncodingSettings()
     private var currentExportsFrame = false
     private var currentSpeeds: [SpeedChange] = []
+    private var currentMetadata: [MetadataField: String] = [:]
     /// Videos use even dimensions. Images can be cropped one pixel at a time.
     var pixelStep = 2
     var value: CropEdit {
         CropEdit(
             crop: currentCrop,
             encoding: encoding,
-            imageEncoding: currentImageEncoding, exportsFrame: currentExportsFrame, speeds: currentSpeeds, outputWidth: currentOutputWidth)
+            imageEncoding: currentImageEncoding, exportsFrame: currentExportsFrame, speeds: currentSpeeds, outputWidth: currentOutputWidth,
+            metadata: currentMetadata.isEmpty ? nil : currentMetadata)
     }
     /// Reads only width and step, not the whole edit
     func outputSize(for crop: CGSize) -> CGSize { crop.scaled(toWidth: currentOutputWidth, step: pixelStep) }
@@ -155,6 +159,17 @@ final class EditHistory {
             set(edit)
         }
     }
+    /// The edited fields, applied over the original on export
+    var metadataEdits: [MetadataField: String] { currentMetadata }
+    func metadataText(for field: MetadataField, original: MediaMetadata) -> String { currentMetadata[field] ?? original[field] }
+    /// Nil goes back to the original value.
+    func setMetadata(_ field: MetadataField, to text: String?) {
+        var edit = value
+        var metadata = currentMetadata
+        metadata[field] = text
+        edit.metadata = metadata.isEmpty ? nil : metadata
+        set(edit)
+    }
     var speeds: [SpeedChange] {
         get { currentSpeeds }
         set {
@@ -243,6 +258,7 @@ final class EditHistory {
         currentImageEncoding = edit.imageEncoding
         currentExportsFrame = edit.exportsFrame
         currentSpeeds = edit.speeds
+        currentMetadata = edit.metadata ?? [:]
         refreshSpeedTarget()
     }
     private func register(_ previous: CropEdit) {

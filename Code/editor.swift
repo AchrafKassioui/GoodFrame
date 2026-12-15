@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -31,6 +31,7 @@ struct EditorView: View {
     @State private var sourceMbps = 0.0
     @State private var sourceFPS = 0.0
     @State private var sourceBytes: Int64 = 0
+    @State private var sourceMetadata = MediaMetadata()
     @State private var sourceIsHDR = false
     @State private var videoHasTransparency = false
     @State private var previewOnly = false
@@ -79,7 +80,7 @@ struct EditorView: View {
                 CropCanvas(
                     player: player, image: imageSource?.image, sourceSize: sourceSize, crop: cropBinding, zoom: $zoom, fit: $fit,
                     previewOnly: previewOnly, cameraRequest: cameraRequest, centerCameraOnRequest: centerCameraOnRequest, framingInsets: player == nil ? NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20) : layout.framingInsets,
-                    history: history, playback: !busy && !isImage ? playback : nil, windowIdentity: windowIdentity, canvasColor: loaded ? NSColor(canvasColor) : .windowBackgroundColor, exportFill: (isImage || history.exportsFrame) && history.imageEncoding.format == .png ? nil : NSColor(history.imageEncoding.background.color), onFit: requestFit,
+                    history: history, playback: !busy && !isImage ? playback : nil, windowIdentity: windowIdentity, canvasColor: loaded ? NSColor(canvasColor) : .windowBackgroundColor, exportFill: (isImage || history.exportsFrame) && history.imageEncoding.format == .png && history.imageEncoding.background.transparent ? nil : NSColor(history.imageEncoding.background.color), onFit: requestFit,
                     onExitPreview: { previewOnly = false }
                 )
                 .frame(width: geometry.size.width, height: geometry.size.height)
@@ -106,8 +107,8 @@ struct EditorView: View {
         .inspector(isPresented: Binding(get: { loaded && showInspector }, set: { showInspector = $0 })) {
             InspectorView(
                 history: history, imageSource: imageSource, sourceSize: sourceSize, sourceMbps: sourceMbps,
-                sourceFPS: sourceFPS, sourceBytes: sourceBytes, sourceIsHDR: sourceIsHDR, duration: duration, videoHasTransparency: videoHasTransparency,
-                loaded: loaded, busy: busy, canvasColor: $canvasColor, playback: player == nil ? nil : playback,
+                sourceFPS: sourceFPS, sourceBytes: sourceBytes, sourceMetadata: sourceMetadata, sourceIsHDR: sourceIsHDR, duration: duration, videoHasTransparency: videoHasTransparency,
+                loaded: loaded, busy: busy, playback: player == nil ? nil : playback,
                 exportState: exportState, canExport: canExport, export: exportMedia,
                 cancel: { exportTask?.cancel() }
             )
@@ -125,11 +126,11 @@ struct EditorView: View {
         .navigationTitle(goodFrameFile?.deletingPathExtension().lastPathComponent ?? source?.url.lastPathComponent ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""))
         .background {
             EditorToolbar(
-                zoom: $zoom, fit: $fit, loaded: loaded, busy: busy, edited: unsaved,
+                zoom: $zoom, fit: $fit, canvasColor: $canvasColor, loaded: loaded, busy: busy, edited: unsaved,
                 canUndo: history.canUndo, canRedo: history.canRedo, previewOnly: previewOnly,
                 open: openMedia, undo: undoEdit, redo: redoEdit,
                 preview: { previewOnly.toggle() }, inspector: toggleInspector,
-                step: requestZoomStep, actualSize: requestActualSize, fitVideo: requestFit)
+                step: requestZoomStep, actualSize: requestActualSize, fitVideo: requestFit, resetCanvas: resetCanvasColor)
             .frame(width: 0, height: 0)
             EditorPaste(enabled: !loaded && !busy, paste: pasteMedia)
                 .frame(width: 0, height: 0)
@@ -242,11 +243,14 @@ struct EditorView: View {
             zoomIn: { requestZoomStep(increasing: true) }, zoomOut: { requestZoomStep(increasing: false) },
             preview: { previewOnly.toggle() }, inspector: toggleInspector,
             resetCrop: { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) },
+            resetCanvas: resetCanvasColor, canResetCanvas: loaded && !busy && canvasColor != Color(nsColor: CropAppearance.canvas),
             matchBitrate: { history.bitrate = originalBitrate },
             canOpen: !busy, canSave: loaded && !busy, savesInPlace: goodFrameFile != nil, canExport: canExport, canEdit: loaded && !busy, canMatchBitrate: loaded && !isImage && !history.exportsFrame && !busy,
             isImage: isImage, isHDR: sourceIsHDR, bitrateRange: EncodingSettings.bitrateRange(for: sourceMbps),
             previewing: previewOnly, inspecting: showInspector)
     }
+    
+    private func resetCanvasColor() { canvasColor = Color(nsColor: CropAppearance.canvas) }
     
     /// Open an image or video dropped onto the window.
     private func receiveMedia(_ providers: [NSItemProvider]) -> Bool {
@@ -308,6 +312,7 @@ struct EditorView: View {
         sourceMbps = 0
         sourceFPS = 0
         sourceBytes = 0
+        sourceMetadata = MediaMetadata()
         sourceIsHDR = false
         videoHasTransparency = false
         duration = 0
@@ -366,6 +371,7 @@ struct EditorView: View {
                     showInspector = true
                     sourceSize = CGSize(width: source.image.width, height: source.image.height)
                     sourceBytes = source.bytes
+                    sourceMetadata = MediaMetadata(imageProperties: source.properties)
                     sourceMbps = 0
                     sourceFPS = 0
                     sourceIsHDR = false
@@ -387,6 +393,7 @@ struct EditorView: View {
                 let dataRate = try await geometry.track.load(.estimatedDataRate)
                 let fileSize = try mediaURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 let color = try await VideoExporter.colorInfo(for: geometry.track)
+                let metadata = await MediaMetadata(videoItems: try await asset.load(.metadata))
                 let frames = try await Task.detached(priority: .userInitiated) {
                     try VideoFrameIndex.load(asset: asset, track: geometry.track, duration: duration)
                 }.value
@@ -395,6 +402,7 @@ struct EditorView: View {
                 sourceIsHDR = color.isHDR
                 videoHasTransparency = try await geometry.track.load(.mediaCharacteristics).contains(.containsAlphaChannel)
                 sourceBytes = Int64(fileSize)
+                sourceMetadata = metadata
                 sourceSize = geometry.bounds.size
                 sourceMbps = Double(dataRate) / 1_000_000
                 sourceFPS = Double(frameRate)
@@ -471,6 +479,9 @@ struct EditorView: View {
         let selectedSettings = history.imageEncoding
         let outputSize = history.outputSize(for: selectedCrop.size)
         let openedImage = imageSource
+        /// An opened image carries its own metadata. A video frame takes the video's.
+        var metadata = openedImage.map { MediaMetadata.carriedImageProperties($0.properties) } ?? [:]
+        MediaMetadata.write(openedImage == nil ? sourceMetadata.applying(history.metadataEdits) : history.metadataEdits, into: &metadata)
         let frameTime = openedImage == nil ? playback.pauseForExport() : nil
         let frameNumber = openedImage == nil ? playback.selectedFrame + 1 : nil
         let destination = ExportTemporaryStorage.shared.directory.appendingPathComponent("GoodFrame-\(UUID().uuidString).\(selectedSettings.format.fileExtension)")
@@ -499,7 +510,7 @@ struct EditorView: View {
                     throw ImageError.unreadableFrame
                 }
                 try Task.checkCancellation()
-                try ImageExporter.export(source: image, destination: destination, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings)
+                try ImageExporter.export(source: image, destination: destination, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings, metadata: metadata)
                 return image.isHDR
             }
             do {
@@ -545,6 +556,7 @@ struct EditorView: View {
         let selectedCrop = crop.rectangle(in: sourceSize)
         let selectedSettings = settings
         let selectedFill = history.imageEncoding.background
+        let selectedMetadata = history.metadataEdits
         let selectedSections = history.speeds.sections(
             times: playback.frames.times, duration: CMTime(seconds: duration, preferredTimescale: 600))
         let outputSize = history.outputSize(for: selectedCrop.size)
@@ -571,7 +583,7 @@ struct EditorView: View {
             do {
                 let started = Date()
                 try await VideoExporter.export(
-                    source: sourceURL, destination: destinationURL, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings, speedSections: selectedSections, fill: selectedFill,
+                    source: sourceURL, destination: destinationURL, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings, speedSections: selectedSections, fill: selectedFill, metadata: selectedMetadata,
                     fileSize: { bytes in Task { @MainActor in if exportState.operation == operation { exportState.bytes = bytes } } },
                     progress: { value in Task { @MainActor in if exportState.operation == operation { exportState.progress = value } } })
                 try Task.checkCancellation()
@@ -788,6 +800,56 @@ final class MediaPasteResponder: NSResponder, NSUserInterfaceValidations {
     }
 }
 
+/// A color circle that opens the color panel: the canvas color in the toolbar, the fill color in the inspector.
+final class ColorCircleWell: NSView {
+    
+    var color = CropAppearance.canvas {
+        didSet { if color != oldValue { needsDisplay = true } }
+    }
+    /// A ring when it is the chosen option
+    var selected = false {
+        didSet { if selected != oldValue { needsDisplay = true } }
+    }
+    var isEnabled = true {
+        didSet { alphaValue = isEnabled ? 1 : 0.4 }
+    }
+    var changed: (NSColor) -> Void = { _ in }
+    
+    override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 28) }
+    
+    override func draw(_ dirtyRect: NSRect) {
+        let inset = (bounds.width - 18) / 2
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
+        color.setFill()
+        circle.fill()
+        NSColor.separatorColor.setStroke()
+        circle.lineWidth = 1
+        circle.stroke()
+        if selected {
+            let ring = NSBezierPath(ovalIn: bounds.insetBy(dx: inset - 3, dy: inset - 3))
+            ring.lineWidth = 2
+            NSColor.controlAccentColor.setStroke()
+            ring.stroke()
+        }
+    }
+    
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.color = color
+        panel.setTarget(self)
+        panel.setAction(#selector(colorChosen(_:)))
+        panel.orderFront(nil)
+    }
+    
+    @objc private func colorChosen(_ panel: NSColorPanel) {
+        color = panel.color
+        changed(panel.color)
+    }
+    
+}
+
 /// The zoom slider, plus and minus buttons, percentage, and Fit button.
 struct ZoomControls: View {
     @Binding var zoom: Double
@@ -840,8 +902,10 @@ struct ZoomControls: View {
                 Text(verbatim: "\(Int((zoom * 100).rounded()))%")
             }
             .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
             .buttonStyle(.plain)
-            .frame(width: 48)
+            .frame(minWidth: 48)
             .help("Actual size (⌘1)")
             Button("Fit", action: fitVideo)
                 .buttonStyle(.plain)
@@ -858,6 +922,7 @@ struct ZoomControls: View {
 struct EditorToolbar: NSViewRepresentable {
     @Binding var zoom: Double
     @Binding var fit: Bool
+    @Binding var canvasColor: Color
     let loaded: Bool
     let busy: Bool
     let edited: Bool
@@ -872,6 +937,7 @@ struct EditorToolbar: NSViewRepresentable {
     let step: (Bool) -> Void
     let actualSize: () -> Void
     let fitVideo: () -> Void
+    let resetCanvas: () -> Void
     
     func makeNSView(context: Context) -> EditorToolbarView {
         EditorToolbarView(actions: self)
@@ -888,6 +954,8 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     private let editorToolbar = NSToolbar(identifier: "GoodFrame.EditorToolbar")
     private var items: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
     private let zoomView: NSHostingView<ZoomControls>
+    private let canvasWell = ColorCircleWell()
+    private let canvasReset = NSButton()
     private let zoomMenu = NSMenu(title: "Zoom")
     
     private static let openID = NSToolbarItem.Identifier("open")
@@ -895,6 +963,7 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     private static let redoID = NSToolbarItem.Identifier("redo")
     private static let previewID = NSToolbarItem.Identifier("preview")
     private static let zoomID = NSToolbarItem.Identifier("zoom")
+    private static let canvasID = NSToolbarItem.Identifier("canvas")
     private static let inspectorID = NSToolbarItem.Identifier("inspector")
     
     init(actions: EditorToolbar) {
@@ -906,6 +975,23 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         editorToolbar.delegate = self
         editorToolbar.displayMode = .iconOnly
         zoomView.sizingOptions = [.intrinsicContentSize]
+        
+        let canvasItem = NSToolbarItem(itemIdentifier: Self.canvasID)
+        canvasItem.label = "Canvas Color"
+        canvasItem.paletteLabel = "Canvas Color"
+        canvasItem.toolTip = "Canvas background"
+        canvasItem.autovalidates = false
+        canvasReset.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: "Reset Canvas Color")
+        canvasReset.isBordered = false
+        canvasReset.contentTintColor = .secondaryLabelColor
+        canvasReset.toolTip = "Reset canvas color"
+        canvasReset.target = self
+        canvasReset.action = #selector(resetCanvas)
+        let canvasControls = NSStackView(views: [canvasWell, canvasReset])
+        canvasControls.spacing = 2
+        canvasControls.edgeInsets = NSEdgeInsets(top: 0, left: 2, bottom: 0, right: 8)
+        canvasItem.view = canvasControls
+        items[Self.canvasID] = canvasItem
         
         addButton(Self.openID, title: "Open…", symbol: "folder", help: "Open an image or video (⌘O)", action: #selector(openMedia))
         addButton(Self.undoID, title: "Undo", symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", action: #selector(undoEdit))
@@ -969,16 +1055,21 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         items[Self.redoID]?.isEnabled = actions.canRedo && !actions.busy
         items[Self.previewID]?.isEnabled = enabled
         items[Self.zoomID]?.isEnabled = enabled
+        items[Self.canvasID]?.isEnabled = actions.loaded
         items[Self.inspectorID]?.isEnabled = enabled
         items[Self.previewID]?.label = actions.previewOnly ? "Exit Preview" : "Preview Crop"
         items[Self.previewID]?.image = NSImage(systemSymbolName: actions.previewOnly ? "eye.slash" : "eye", accessibilityDescription: nil)
         zoomView.rootView = ZoomControls(
             zoom: actions.$zoom, fit: actions.$fit, enabled: enabled,
             step: actions.step, actualSize: actions.actualSize, fitVideo: actions.fitVideo)
+        canvasWell.isEnabled = actions.loaded
+        canvasReset.isEnabled = actions.loaded && actions.canvasColor != Color(nsColor: CropAppearance.canvas)
+        canvasWell.changed = { actions.canvasColor = Color(nsColor: $0) }
+        canvasWell.color = NSColor(actions.canvasColor)
     }
     
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.openID, Self.undoID, Self.redoID, .flexibleSpace, Self.previewID, .space, Self.zoomID, .space, Self.inspectorID]
+        [Self.openID, Self.undoID, Self.redoID, .flexibleSpace, Self.previewID, .space, Self.canvasID, .space, Self.zoomID, .space, Self.inspectorID]
     }
     
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -998,6 +1089,7 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     }
     
     @objc private func openMedia() { actions.open() }
+    @objc private func resetCanvas() { actions.resetCanvas() }
     @objc private func undoEdit() { actions.undo() }
     @objc private func redoEdit() { actions.redo() }
     @objc private func togglePreview() { actions.preview() }

@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 import AppKit
@@ -82,6 +82,8 @@ struct CropWindowActions {
     var preview: () -> Void
     var inspector: () -> Void
     var resetCrop: () -> Void
+    var resetCanvas: () -> Void
+    var canResetCanvas: Bool
     var matchBitrate: () -> Void
     var canOpen: Bool
     var canSave: Bool
@@ -154,6 +156,11 @@ struct CropWindowCommands: Commands {
             Button("Actual Size") { actions?.actualSize() }
                 .keyboardShortcut("1")
                 .disabled(actions?.canEdit != true)
+            
+            Divider()
+            
+            Button("Reset Canvas Color") { actions?.resetCanvas() }
+                .disabled(actions?.canResetCanvas != true)
             
             Divider()
             

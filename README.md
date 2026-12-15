@@ -24,6 +24,10 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ## Change Log
 
+### 1.9
+
+- Added Metadata editing. The original meta data is carried over unless changed.
+
 ### 1.8
 
 - Save edits to a file. Good Frame files are packages that appear as a single `.goodframe` file in macOS. The package includes a copy of the original media and the edits in a JSON format.

@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -26,7 +26,7 @@ final class CropExportState {
     
 }
 
-/// The inspector with video information, crop fields, encoding options, and canvas color.
+/// The inspector with video information, crop fields, encoding options, and metadata.
 struct InspectorView: View {
     @Bindable var history: EditHistory
     let imageSource: ImageSource?
@@ -34,12 +34,12 @@ struct InspectorView: View {
     let sourceMbps: Double
     let sourceFPS: Double
     let sourceBytes: Int64
+    let sourceMetadata: MediaMetadata
     let sourceIsHDR: Bool
     let duration: Double
     let videoHasTransparency: Bool
     let loaded: Bool
     let busy: Bool
-    @Binding var canvasColor: Color
     let playback: PlaybackState?
     let exportState: CropExportState
     let canExport: Bool
@@ -51,6 +51,10 @@ struct InspectorView: View {
     private var outputHeight: Int { Int(sourceSize.height) - crop.top - crop.bottom }
     private var originalBitrate: Double { sourceMbps.isFinite && sourceMbps > 0 ? sourceMbps : 2.5 }
     private var exportSize: CGSize { history.outputSize(for: CGSize(width: outputWidth, height: outputHeight)) }
+    private var metadataFormat: MetadataFormat {
+        if imageSource != nil || history.exportsFrame { return history.imageEncoding.format == .png ? .png : .jpeg }
+        return history.container == .mp4 ? .mp4 : .mov
+    }
     
     /// Arrange the inspector controls in sections.
     var body: some View {
@@ -66,55 +70,30 @@ struct InspectorView: View {
                             if let profile = imageSource.colorProfileName {
                                 CropOriginalRow("Color profile", value: profile)
                             }
+                            if let camera = sourceMetadata.camera {
+                                CropOriginalRow("Camera", value: camera)
+                            }
+                            if let lens = sourceMetadata.lens {
+                                CropOriginalRow("Lens", value: lens)
+                            }
                         }
                     } else {
                         CropOriginalSection(
                             size: sourceSize, bitrate: sourceMbps, frameRate: sourceFPS,
-                            duration: duration, bytes: sourceBytes, loaded: loaded, isHDR: sourceIsHDR)
+                            duration: duration, bytes: sourceBytes, loaded: loaded, isHDR: sourceIsHDR, camera: sourceMetadata.camera)
                     }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(alignment: .center) {
-                            Text("Crop")
-                                .font(.headline)
+                    CropInspectorSection("Crop") {
+                        /// Margins are edited around the canvas
+                        HStack(spacing: 6) {
+                            Text("Size")
                             Spacer()
-                            Text(!loaded ? "— × —" : "\(outputWidth) × \(outputHeight) px")
-                                .font(.caption)
+                            dimensionField("Width", horizontal: true)
+                            Text("×")
                                 .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                            CropResetButton("Reset Crop") { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) }
+                            dimensionField("Height", horizontal: false)
+                            CropResetButton("Reset Crop", applies: crop != .fullImage(sourceSize, multiple: history.pixelStep)) { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) }
                         }
-                        /// Place the margin fields around the width and height fields.
-                        VStack(spacing: 8) {
-                            marginField("Top", edge: .top)
-                                .frame(width: 132)
-                            HStack(spacing: 8) {
-                                marginField("Left", edge: .left)
-                                VStack(alignment: .leading, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text("Width")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        dimensionField("Width", horizontal: true)
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text("Height")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        dimensionField("Height", horizontal: false)
-                                    }
-                                }
-                                .padding(8)
-                                .frame(width: 132)
-                                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .strokeBorder(.separator, lineWidth: 1)
-                                }
-                                marginField("Right", edge: .right)
-                            }
-                            marginField("Bottom", edge: .bottom)
-                                .frame(width: 132)
-                        }
+                        .help("Crop size in pixels")
                     }
                     .disabled(!loaded || busy)
                     if let imageSource {
@@ -132,7 +111,8 @@ struct InspectorView: View {
                                 .disabled(busy)
                         }
                     }
-                    CropCanvasSection(color: $canvasColor)
+                    MetadataSection(history: history, original: sourceMetadata, format: metadataFormat)
+                        .disabled(!loaded || busy)
                 }
                 .controlSize(.small)
                 .padding(16)
@@ -148,30 +128,7 @@ struct InspectorView: View {
         }
     }
     
-    /// A crop margin field and its stepper.
-    private func marginField(_ title: String, edge: CropMargins.Edge) -> some View {
-        let value = Binding<Int>(
-            get: { -crop[edge] },
-            set: { requested in
-                var updated = crop
-                updated.set(edge, to: CropMargins.inset(for: requested), in: sourceSize, multiple: history.pixelStep)
-                cropBinding.wrappedValue = updated
-            })
-        
-        return VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 4) {
-                CropNumberField(value: value, label: title, history: history, showsPlaceholder: !loaded)
-                    .frame(height: 22)
-                pixelStepper(value, title: title)
-            }
-        }
-        .frame(maxWidth: .infinity)
-    }
-    
-    /// A crop width or height field and its stepper.
+    /// A crop width or height field.
     private func dimensionField(_ title: String, horizontal: Bool) -> some View {
         let value = Binding<Int>(
             get: { horizontal ? outputWidth : outputHeight },
@@ -181,33 +138,10 @@ struct InspectorView: View {
                     height: horizontal ? outputHeight : requested, in: sourceSize)
             })
         
-        return HStack(spacing: 4) {
-            CropDimensionField(
-                value: value, maximum: CropMargins.maximumDimension, label: title, history: history, showsPlaceholder: !loaded
-            )
-            .frame(height: 22)
-            pixelStepper(value, title: title)
-        }
-    }
-    
-    /// Apply any typed value before increasing or decreasing it.
-    private func pixelStepper(_ value: Binding<Int>, title: String) -> some View {
-        Stepper(
-            title,
-            onIncrement: {
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                value.wrappedValue += history.pixelStep
-            },
-            onDecrement: {
-                NSApp.keyWindow?.makeFirstResponder(nil)
-                value.wrappedValue -= history.pixelStep
-            }
+        return CropDimensionField(
+            value: value, maximum: CropMargins.maximumDimension, label: title, history: history, showsPlaceholder: !loaded
         )
-        .labelsHidden()
-        .fixedSize()
-        /// Tab moves between fields. Arrow keys adjust the focused number.
-        .focusable(false)
-        .help("Pixels")
+        .frame(width: 64, height: 22)
     }
     
 }
@@ -221,6 +155,7 @@ struct CropOriginalSection: View {
     let bytes: Int64
     let loaded: Bool
     let isHDR: Bool
+    let camera: String?
     
     var body: some View {
         CropInspectorSection("Original") {
@@ -231,6 +166,9 @@ struct CropOriginalSection: View {
                 "Frame rate", value: loaded ? "\(frameRate.formatted(.number.precision(.fractionLength(0)).locale(CropFormatting.locale))) fps" : "—")
             CropOriginalRow("Duration", value: loaded ? "\(duration.formatted(.number.precision(.fractionLength(2)).locale(CropFormatting.locale))) s" : "—")
             CropOriginalRow("Size", value: loaded ? bytes.formatted(.byteCount(style: .file).locale(CropFormatting.locale)) : "—")
+            if let camera {
+                CropOriginalRow("Camera", value: camera)
+            }
         }
     }
 }
@@ -251,6 +189,9 @@ struct CropOriginalRow: View {
             Text(value)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(value)
         }
     }
 }
@@ -308,15 +249,16 @@ struct CropEncodingSection: View {
                 }
             }
             OutputSizeRow(history: history, cropSize: cropSize, loaded: loaded)
+            FillColorRow(history: history, keepsTransparency: history.exportsFrame && history.imageEncoding.format == .png, hasTransparency: hasTransparency)
             if history.exportsFrame {
-                ImageQualityControls(history: history, hasTransparency: hasTransparency)
+                ImageQualityControls(history: history)
             } else {
                 HStack {
                     Text("Bitrate")
                     Spacer()
                     Text(loaded ? "\(history.bitrate.formatted(.number.precision(.fractionLength(2)).locale(CropFormatting.locale))) Mbps" : "—")
                         .monospacedDigit()
-                    CropResetButton("Match Original Bitrate") { history.bitrate = originalBitrate }
+                    CropResetButton("Match Original Bitrate", applies: history.bitrate != originalBitrate) { history.bitrate = originalBitrate }
                 }
                 Slider(
                     value: $history.bitrate, in: EncodingSettings.bitrateRange(for: sourceMbps), step: 0.5,
@@ -324,7 +266,6 @@ struct CropEncodingSection: View {
                 )
                 .accessibilityLabel("Video bitrate in Mbps")
                 .help("Higher bitrate preserves more detail and produces larger files.")
-                if hasTransparency { ExportFillControls(history: history) }
             }
         }
         .disabled(!loaded || busy)
@@ -348,7 +289,7 @@ struct OutputSizeRow: View {
                 .foregroundStyle(.secondary)
             CropDimensionField(value: outputSide(horizontal: false), maximum: CropMargins.maximumDimension, label: "Output height", history: history, showsPlaceholder: !loaded)
                 .frame(width: 64, height: 22)
-            CropResetButton("Match Crop Size") { history.outputWidth = nil }
+            CropResetButton("Match Crop Size", applies: history.outputWidth != nil) { history.outputWidth = nil }
         }
         .help("Output size in pixels")
     }
@@ -397,10 +338,8 @@ struct SpeedInspectorSection: View {
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .help("Length before and after the speed changes")
-                CropResetButton("Remove All Speed Changes") { history.speeds = [] }
+                CropResetButton("Remove All Speed Changes", applies: !speeds.isEmpty) { history.speeds = [] }
                     .help("Remove all speed changes")
-                    .opacity(speeds.isEmpty ? 0 : 1)
-                    .disabled(speeds.isEmpty)
             }
             /// The menu changes the selected keyframe's section, or the one under the playhead. The label says which.
             HStack(spacing: 8) {
@@ -480,31 +419,16 @@ struct CropFormatPicker: NSViewRepresentable {
     }
 }
 
-/// Canvas background color.
-struct CropCanvasSection: View {
-    @Binding var color: Color
-    
-    var body: some View {
-        CropInspectorSection("Canvas") {
-            HStack {
-                Text("Background")
-                Spacer()
-                ColorPicker("Background", selection: $color, supportsOpacity: false)
-                    .labelsHidden()
-                    .help("Canvas background")
-                CropResetButton("Reset Background") { color = Color(nsColor: CropAppearance.canvas) }
-            }
-        }
-    }
-}
-
 /// A reset icon button.
 struct CropResetButton: View {
     let title: LocalizedStringKey
+    /// False when the value is already the default: the icon dims.
+    let applies: Bool
     let action: () -> Void
     
-    init(_ title: LocalizedStringKey, action: @escaping () -> Void) {
+    init(_ title: LocalizedStringKey, applies: Bool, action: @escaping () -> Void) {
         self.title = title
+        self.applies = applies
         self.action = action
     }
     
@@ -512,7 +436,8 @@ struct CropResetButton: View {
         Button(action: action) { Label(title, systemImage: "arrow.counterclockwise") }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(applies ? .secondary : .quaternary)
+            .disabled(!applies)
             .frame(width: 24, height: 24)
             .help("Reset")
     }
