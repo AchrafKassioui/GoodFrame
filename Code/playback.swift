@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -51,6 +51,8 @@ struct VideoFrameIndex: Sendable {
     
     /// Find the frame visible at this playback time.
     func frame(at time: CMTime) -> Int {
+        /// The player rounds times down, which can land just before a frame's start.
+        let time = CMTimeAdd(time, PlaybackReel.tolerance)
         var lowerBound = 0
         var upperBound = times.count
         while lowerBound < upperBound {
@@ -87,7 +89,7 @@ enum VideoFrameExporter {
     }
 }
 
-/// Track playback position and whether the video is playing.
+/// Two players. One shows the still frame and follows every seek. The other plays the reel on top, and only shows while moving.
 /// Remove playback observers when the video is closed or replaced.
 @MainActor @Observable
 final class PlaybackState {
@@ -102,7 +104,10 @@ final class PlaybackState {
     private(set) var isMuted = false
     /// Remembered between launches
     var loops = UserDefaults.standard.bool(forKey: "PlaybackLoops") {
-        didSet { UserDefaults.standard.set(loops, forKey: "PlaybackLoops") }
+        didSet {
+            UserDefaults.standard.set(loops, forKey: "PlaybackLoops")
+            updateReelEnd()
+        }
     }
     /// Remembered between launches
     var followsMovedKeyframe = UserDefaults.standard.object(forKey: "FollowsMovedKeyframe") as? Bool ?? true {
@@ -114,14 +119,24 @@ final class PlaybackState {
     @ObservationIgnored private weak var history: EditHistory?
     private var speeds: [SpeedChange] { history?.speeds ?? [] }
     @ObservationIgnored private var player: AVPlayer?
-    @ObservationIgnored private var timeObserver: Any?
-    @ObservationIgnored private var rateObserver: NSKeyValueObservation?
-    @ObservationIgnored private var muteObserver: NSKeyValueObservation?
-    @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var statusObserver: NSKeyValueObservation?
     @ObservationIgnored private var seekTarget: Int?
     @ObservationIgnored private var seekInProgress = false
-    @ObservationIgnored private var playbackRateAfterSeek: Float = 0
+    @ObservationIgnored private let reelPlayer = AVPlayer()
+    @ObservationIgnored private var reel: PlaybackReel?
+    @ObservationIgnored private var tracks: PlaybackReel.Tracks?
+    @ObservationIgnored private var reelStart: CMTime?
+    @ObservationIgnored private var reelEnd = CMTime.zero
+    @ObservationIgnored private var reelVisible = false
+    @ObservationIgnored private var reelOutdated = false
+    @ObservationIgnored private var resumeAfterEdit = false
+    @ObservationIgnored private weak var stillLayer: AVPlayerLayer?
+    @ObservationIgnored private weak var reelLayer: AVPlayerLayer?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var rateObserver: NSKeyValueObservation?
+    @ObservationIgnored private var muteObserver: NSKeyValueObservation?
+    @ObservationIgnored private var reelStatusObserver: NSKeyValueObservation?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
     @ObservationIgnored private var holdTask: Task<Void, Never>?
     @ObservationIgnored private var reverseTimer: Timer?
     @ObservationIgnored private var heldDirection: Int?
@@ -139,51 +154,128 @@ final class PlaybackState {
         }
     }
     
-    func connect(to player: AVPlayer, frames: VideoFrameIndex, duration: Double, history: EditHistory) {
+    /// The canvas layers for the still frame and the reel
+    func attach(still: AVPlayerLayer, reel: AVPlayerLayer) {
+        guard stillLayer !== still || reelLayer !== reel else { return }
+        stillLayer = still
+        reelLayer = reel
+        reel.player = reelPlayer
+        showReel(reelVisible)
+    }
+    
+    private func showReel(_ visible: Bool) {
+        reelVisible = visible
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        reelLayer?.opacity = visible ? 1 : 0
+        stillLayer?.opacity = visible ? 0 : 1
+        CATransaction.commit()
+    }
+    
+    func connect(to player: AVPlayer, tracks: PlaybackReel.Tracks, frames: VideoFrameIndex, duration: Double, history: EditHistory) {
         disconnect()
+        player.isMuted = true
         self.player = player
+        self.tracks = tracks
         self.history = history
         self.frames = frames
         self.duration = duration
         playheadMoved()
-        updatePosition(player.currentTime())
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
-            MainActor.assumeIsolated {
-                guard let self, !self.scrubbing, self.reverseTimer == nil, self.seekTarget == nil else { return }
-                self.updatePosition(time)
-                self.followSpeed()
-            }
-        }
-        rateObserver = player.observe(\.rate, options: [.initial, .new]) { [weak self] observed, _ in
-            Task { @MainActor in
-                guard let self, self.player === observed else { return }
-                self.isPlaying = observed.rate != 0 || self.playbackRateAfterSeek != 0 || self.reverseTimer != nil
-            }
-        }
         statusObserver = player.currentItem?.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
             Task { @MainActor in self?.performPendingSeek() }
         }
-        isMuted = player.isMuted
-        muteObserver = player.observe(\.isMuted, options: [.new]) { [weak self] observed, _ in
+        reelPlayer.actionAtItemEnd = .pause
+        timeObserver = reelPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.reelMoved(to: time) }
+        }
+        /// Something else stopped the sound, such as unplugged headphones
+        rateObserver = reelPlayer.observe(\.rate, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
-                guard let self, self.player === observed else { return }
-                self.isMuted = observed.isMuted
+                guard let self, self.isPlaying, self.reverseTimer == nil, self.reelStart == nil, observed.rate == 0,
+                      let item = observed.currentItem, item.currentTime().seconds < self.reelEnd.seconds - 0.1 else { return }
+                self.pause()
             }
         }
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: player.currentItem, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if self.heldDirection == -1 {
-                    self.pause()
-                    self.position = 0
-                    self.selectedFrame = 0
-                } else {
-                    self.playFromStartOrStop()
-                }
+        isMuted = reelPlayer.isMuted
+        muteObserver = reelPlayer.observe(\.isMuted, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor in self?.isMuted = observed.isMuted }
+        }
+        history.speedsChanged = { [weak self] in self?.speedsEdited() }
+        makeReel()
+    }
+    
+    /// An edit while playing first shows the still frame, then continues from it.
+    private func speedsEdited() {
+        if isPlaying, reverseTimer == nil {
+            pause()
+            resumeAfterEdit = true
+        }
+        if reelVisible, seekTarget != nil { reelOutdated = true } else { makeReel() }
+    }
+    
+    /// Join the played sections
+    private func makeReel() {
+        guard player != nil, let tracks else { return }
+        let resume = resumeAfterEdit || (isPlaying && reverseTimer == nil)
+        if resume { pause() }
+        resumeAfterEdit = false
+        reelOutdated = false
+        reelStart = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        do {
+            reel = try PlaybackReel(tracks: tracks, frames: frames, speeds: speeds)
+        } catch {
+            reel = nil
+            NSLog("Good Frame could not prepare playback: %@", String(describing: error))
+        }
+        guard let reel else {
+            reelStatusObserver = nil
+            reelPlayer.replaceCurrentItem(with: nil)
+            return
+        }
+        let item = AVPlayerItem(asset: reel.asset)
+        /// The export uses the same pitch correction
+        item.audioTimePitchAlgorithm = .spectral
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reelEnded() }
+        }
+        reelStatusObserver = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            Task { @MainActor in
+                if observed.status == .failed { self?.pause() } else { self?.startReel() }
             }
+        }
+        reelPlayer.replaceCurrentItem(with: item)
+        updateReelEnd()
+        if resume { play() }
+    }
+    
+    /// Without Loop, playback ends with the current pass.
+    private func updateReelEnd() {
+        guard let reel else { return }
+        reelEnd = reel.end(ofPass: loops ? reel.passes - 1 : reel.pass(at: reelStart ?? reelPlayer.currentTime()))
+        reelPlayer.currentItem?.forwardPlaybackEndTime = reelEnd
+    }
+    
+    /// The end of a pass still shows its last frame.
+    private func shownFrame(of reel: PlaybackReel, at time: CMTime) -> Int {
+        reel.frame(at: CMTimeMinimum(time, CMTimeSubtract(reelEnd, CMTime(value: 1, timescale: 10_000))))
+    }
+    
+    private func reelMoved(to time: CMTime) {
+        guard let reel, isPlaying, reelStart == nil, reelPlayer.rate > 0 else { return }
+        selectedFrame = shownFrame(of: reel, at: time)
+        position = frames.times[selectedFrame].seconds
+        if !reelVisible { showReel(true) }
+    }
+    
+    private func reelEnded() {
+        guard isPlaying, reelStart == nil else { return }
+        if loops, let first = speeds.playedFrame(from: 0) {
+            play(from: first)
+        } else {
+            pause()
+            reachedEnd = true
         }
     }
     
@@ -193,51 +285,31 @@ final class PlaybackState {
         history?.playheadMoved(to: selectedFrame)
     }
     
-    private func followSpeed() {
-        guard let player, player.rate > 0 else { return }
-        switch speeds.pace(at: selectedFrame) {
-        case .speed(let speed):
-            if player.rate != Float(speed) { player.rate = Float(speed) }
-        case .skip:
-            if let next = speeds.playedFrame(from: selectedFrame) {
-                seek(to: next, rate: 1)
-            } else {
-                playFromStartOrStop()
-            }
-        }
-    }
-    
-    private func playFromStartOrStop() {
-        if loops, let first = speeds.playedFrame(from: 0) {
-            seek(to: first, rate: 1)
-            return
-        }
-        pause()
-        reachedEnd = true
-        position = duration
-        selectedFrame = max(0, frameCount - 1)
-    }
-    
     /// Silence the canvas video while checking the crop.
     func toggleMute() {
-        guard let player else { return }
-        player.isMuted.toggle()
-        isMuted = player.isMuted
+        reelPlayer.isMuted.toggle()
+        isMuted = reelPlayer.isMuted
     }
     
+    /// Stop on the frame being shown. The reel stays up until the still frame is ready under it.
     func pause() {
+        let reversing = reverseTimer != nil
         clearFrameHold()
-        playbackRateAfterSeek = 0
-        player?.pause()
-        isPlaying = false
         resumeAfterScrubbing = false
+        resumeAfterEdit = false
+        guard isPlaying else { return }
+        isPlaying = false
+        /// Backward holds only move the still frame
+        if reversing { return }
+        let started = reelStart == nil
+        reelPlayer.pause()
+        reelStart = nil
+        if started, let reel { seek(to: shownFrame(of: reel, at: reelPlayer.currentTime())) }
     }
     
     /// Freeze the selected frame when Export is clicked.
     func pauseForExport() -> CMTime? {
-        let wasSeeking = seekTarget != nil
         pause()
-        if !wasSeeking, let player { updatePosition(player.currentTime()) }
         guard frames.times.indices.contains(selectedFrame) else { return nil }
         return frames.times[selectedFrame]
     }
@@ -247,18 +319,39 @@ final class PlaybackState {
         if isPlaying {
             pause()
         } else {
-            /// Start on a played frame, so a skipped section never shows.
-            if let frame = speeds.playedFrame(from: reachedEnd ? 0 : selectedFrame) {
-                seek(to: frame, rate: 1)
-            } else {
-                playFromStartOrStop()
+            play()
+        }
+    }
+    
+    /// Start on a played frame. With none left ahead, start over.
+    private func play() {
+        let next = reachedEnd || isAtEnd ? nil : speeds.playedFrame(from: selectedFrame)
+        if let frame = next ?? speeds.playedFrame(from: 0) { play(from: frame) }
+    }
+    
+    /// The still frame moves there at once. The reel takes over when it starts moving.
+    private func play(from frame: Int) {
+        guard let reel, let start = reel.time(ofFrame: frame) else { return }
+        seek(to: frame)
+        isPlaying = true
+        reelStart = start
+        startReel()
+    }
+    
+    private func startReel() {
+        guard let start = reelStart, let item = reelPlayer.currentItem, item.status == .readyToPlay else { return }
+        updateReelEnd()
+        reelPlayer.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, finished, self.reelStart == start, self.reelPlayer.currentItem === item else { return }
+                self.reelStart = nil
+                self.reelPlayer.rate = 1
             }
         }
     }
     
     /// Step one frame and leave playback paused.
     func step(by amount: Int) {
-        if seekTarget == nil, let player { updatePosition(player.currentTime()) }
         pause()
         seek(to: selectedFrame + amount)
     }
@@ -279,8 +372,6 @@ final class PlaybackState {
     func endFrameHold() {
         guard heldDirection != nil else { return }
         pause()
-        if seekTarget == nil, let player { updatePosition(player.currentTime()) }
-        seek(to: selectedFrame)
     }
     
     private func clearFrameHold() {
@@ -294,7 +385,7 @@ final class PlaybackState {
     private func startHeldPlayback() {
         guard player != nil, let heldDirection else { return }
         if heldDirection > 0 {
-            seek(to: selectedFrame, rate: 1)
+            play()
         } else {
             /// Scrub backward at normal speed using the same seeks as the timeline.
             let startTime = position
@@ -325,18 +416,16 @@ final class PlaybackState {
         } else {
             let resume = resumeAfterScrubbing
             resumeAfterScrubbing = false
-            seek(to: selectedFrame, rate: resume ? 1 : 0)
+            if resume { play() } else { seek(to: selectedFrame) }
         }
     }
     
     /// Keep the latest requested frame while the player finishes its current seek.
-    private func seek(to requested: Int, rate: Float = 0) {
+    private func seek(to requested: Int) {
         guard player != nil, frameCount > 0 else { return }
         selectedFrame = min(max(0, requested), frameCount - 1)
         position = frames.times[selectedFrame].seconds
         reachedEnd = false
-        playbackRateAfterSeek = rate
-        isPlaying = rate != 0 || reverseTimer != nil
         seekTarget = selectedFrame
         performPendingSeek()
     }
@@ -347,27 +436,19 @@ final class PlaybackState {
               player.currentItem?.status == .readyToPlay else { return }
         seekInProgress = true
         let connection = operation
-        player.seek(to: frames.times[target], toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
+        player.seek(to: frames.times[target], toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] _ in
             Task { @MainActor in
                 guard let self, self.operation == connection, self.player === player else { return }
                 self.seekInProgress = false
+                if !self.isPlaying || self.reverseTimer != nil || self.reelStart != nil { self.showReel(false) }
                 if self.seekTarget != target {
                     self.performPendingSeek()
                 } else {
                     self.seekTarget = nil
-                    let rate = self.playbackRateAfterSeek
-                    self.playbackRateAfterSeek = 0
-                    if finished { player?.rate = rate }
-                    self.isPlaying = finished && (rate != 0 || self.reverseTimer != nil)
+                    if self.reelOutdated { self.makeReel() }
                 }
             }
         }
-    }
-    
-    private func updatePosition(_ time: CMTime) {
-        guard time.isNumeric else { return }
-        position = min(max(0, time.seconds), duration)
-        selectedFrame = frames.frame(at: time)
     }
     
     func disconnect() {
@@ -375,15 +456,22 @@ final class PlaybackState {
         clearFrameHold()
         seekTarget = nil
         seekInProgress = false
-        playbackRateAfterSeek = 0
-        player?.pause()
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+        isPlaying = false
+        resumeAfterEdit = false
+        reelOutdated = false
+        reelStart = nil
+        reel = nil
+        tracks = nil
+        history?.speedsChanged = nil
+        reelPlayer.pause()
+        reelPlayer.replaceCurrentItem(with: nil)
+        reelPlayer.isMuted = false
+        showReel(false)
+        if let timeObserver { reelPlayer.removeTimeObserver(timeObserver) }
         timeObserver = nil
-        rateObserver?.invalidate()
         rateObserver = nil
-        statusObserver?.invalidate()
         statusObserver = nil
-        muteObserver?.invalidate()
+        reelStatusObserver = nil
         muteObserver = nil
         isMuted = false
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -396,16 +484,12 @@ final class PlaybackState {
         scrubbing = false
         resumeAfterScrubbing = false
         reachedEnd = false
-        isPlaying = false
     }
     
     deinit {
         holdTask?.cancel()
         reverseTimer?.invalidate()
-        statusObserver?.invalidate()
-        if let timeObserver { player?.removeTimeObserver(timeObserver) }
-        rateObserver?.invalidate()
-        muteObserver?.invalidate()
+        if let timeObserver { reelPlayer.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
     }
 }

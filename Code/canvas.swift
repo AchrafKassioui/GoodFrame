@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -75,6 +75,7 @@ final class CanvasScrollView: NSScrollView {
     private var heldFrameKey: UInt16?
     weak var playback: PlaybackState? {
         didSet {
+            playback?.attach(still: canvas.videoLayer, reel: canvas.reelLayer)
             if oldValue !== playback {
                 oldValue?.endFrameHold()
                 heldFrameKey = nil

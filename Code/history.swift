@@ -101,6 +101,8 @@ final class EditHistory {
     }
     private var transaction: CropEdit?
     @ObservationIgnored let manager = UndoManager()
+    /// Playback joins the played sections again
+    @ObservationIgnored var speedsChanged: (() -> Void)?
     
     init() {
         manager.groupsByEvent = false
@@ -257,9 +259,11 @@ final class EditHistory {
         currentOutputWidth = edit.outputWidth
         currentImageEncoding = edit.imageEncoding
         currentExportsFrame = edit.exportsFrame
+        let newSpeeds = currentSpeeds != edit.speeds
         currentSpeeds = edit.speeds
         currentMetadata = edit.metadata ?? [:]
         refreshSpeedTarget()
+        if newSpeeds { speedsChanged?() }
     }
     private func register(_ previous: CropEdit) {
         let grouping = !manager.isUndoing && !manager.isRedoing

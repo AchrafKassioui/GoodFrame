@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 15 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -17,6 +17,8 @@ import SwiftUI
 final class VideoCanvasView: NSView {
     
     let videoLayer = AVPlayerLayer()
+    /// Above the still frame, shown while playing
+    let reelLayer = AVPlayerLayer()
     private let mediaLayer = CALayer()
     private let imageLayer = CALayer()
     var image: CGImage? {
@@ -55,8 +57,11 @@ final class VideoCanvasView: NSView {
         layer?.addSublayer(fillLayer)
         videoSurface.wantsLayer = true
         videoLayer.videoGravity = .resize
+        reelLayer.videoGravity = .resize
+        reelLayer.opacity = 0
         videoSurface.layer?.addSublayer(mediaLayer)
         mediaLayer.addSublayer(videoLayer)
+        mediaLayer.addSublayer(reelLayer)
         mediaLayer.addSublayer(imageLayer)
         imageLayer.contentsGravity = .resize
         imageLayer.magnificationFilter = .nearest
@@ -89,6 +94,7 @@ final class VideoCanvasView: NSView {
         videoSurface.frame = imageFrame
         mediaLayer.frame = videoSurface.bounds
         videoLayer.frame = mediaLayer.bounds
+        reelLayer.frame = mediaLayer.bounds
         imageLayer.frame = mediaLayer.bounds
         /// The media layers measure from the bottom. Crop fields measure from the top.
         let retainedFrame = CGRect(

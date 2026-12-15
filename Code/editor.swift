@@ -176,6 +176,7 @@ struct EditorView: View {
         }
         .onChange(of: exportTask != nil) { CropWindowRegistry.shared.setExporting(exportTask != nil, window: windowIdentity) }
         .onDisappear {
+            playback.pause()
             exportTask?.cancel()
             CropWindowRegistry.shared.setExporting(false, window: windowIdentity)
         }
@@ -394,6 +395,7 @@ struct EditorView: View {
                 let fileSize = try mediaURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                 let color = try await VideoExporter.colorInfo(for: geometry.track)
                 let metadata = await MediaMetadata(videoItems: try await asset.load(.metadata))
+                let tracks = try await PlaybackReel.Tracks(asset: asset, video: geometry.track)
                 let frames = try await Task.detached(priority: .userInitiated) {
                     try VideoFrameIndex.load(asset: asset, track: geometry.track, duration: duration)
                 }.value
@@ -415,7 +417,7 @@ struct EditorView: View {
                 player?.pause()
                 let openedPlayer = AVPlayer(url: mediaURL)
                 player = openedPlayer
-                playback.connect(to: openedPlayer, frames: frames, duration: duration, history: history)
+                playback.connect(to: openedPlayer, tracks: tracks, frames: frames, duration: duration, history: history)
                 let originalRate = originalBitrate
                 history.reset(
                     file?.edit ?? CropEdit(
