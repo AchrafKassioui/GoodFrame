@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 16 Dec 2026
  
  */
 import AppKit
@@ -114,7 +114,7 @@ final class FrameTimelineView: NSView {
         for bar in slider.keyframeBars() {
             let rect = convert(bar.handle.insetBy(dx: -FrameTimelineSlider.handleHitMargin, dy: -FrameTimelineSlider.handleHitMargin), from: slider)
             addCursorRect(rect, cursor: .openHand)
-            addToolTip(rect, owner: String(localized: "Drag to move. Hold Option for finer steps.") as NSString, userData: nil)
+            addToolTip(rect, owner: String(localized: "Drag to move, ⌥ for finer steps, ⌫ to remove") as NSString, userData: nil)
         }
     }
     
@@ -478,6 +478,9 @@ final class FrameTimelineSlider: NSSlider {
         (style == .selected ? NSColor.controlAccentColor : NSColor.black).withAlphaComponent(opacity).setFill()
         shape.fill()
     }
+    
+    /// AppKit only redraws the thumb and its own thinner bar, which leaves old pieces of the track behind
+    override func setNeedsDisplay(_ invalidRect: NSRect) { super.setNeedsDisplay(bounds) }
     
     func redraw() {
         needsDisplay = true

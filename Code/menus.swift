@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 import AppKit
@@ -144,6 +144,12 @@ struct CropWindowCommands: Commands {
             .disabled(CropWindowRegistry.shared.activeExport == nil && actions?.canSave != true)
         }
         CommandGroup(after: .toolbar) {
+            Button(actions?.previewing == true ? "Exit Preview" : "Preview") { actions?.preview() }
+                .keyboardShortcut("p")
+                .disabled(actions?.canEdit != true)
+            
+            Divider()
+            
             Button("Zoom In") { actions?.zoomIn() }
                 .keyboardShortcut("+")
                 .disabled(actions?.canEdit != true)
@@ -184,19 +190,16 @@ struct CropWindowCommands: Commands {
                 .disabled(playback == nil || (playback?.selectedFrame ?? 0) >= (playback?.frameCount ?? 0) - 1)
             Divider()
             Button(playback?.isMuted == true ? "Unmute" : "Mute") { playback?.toggleMute() }
-                .disabled(playback == nil)
+                .disabled(playback?.isSilent != false)
         }
         CommandMenu("Crop") {
-            Button(actions?.previewing == true ? "Exit Preview" : "Preview Crop") { actions?.preview() }
-                .keyboardShortcut("p")
-                .disabled(actions?.canEdit != true)
             Button("Reset Crop") { actions?.resetCrop() }
                 .disabled(actions?.canEdit != true)
         }
         /// Like the inspector: split at the playhead, and set the speed of the selected keyframe's section or the one under the playhead.
         CommandMenu("Speed") {
             Group {
-                Button("Split at Current Frame") { history?.splitSpeed(at: playback?.selectedFrame ?? 0) }
+                Button("Split at Playhead") { history?.splitSpeed(at: playback?.selectedFrame ?? 0) }
                     .keyboardShortcut("b")
                     .disabled(history?.speedTarget.canSplit != true)
                 if let history {
@@ -220,7 +223,7 @@ struct CropWindowCommands: Commands {
             }
             .disabled(playback == nil || history?.exportsFrame == true)
         }
-        CommandMenu("Encode") {
+        CommandMenu("Encoding") {
             Group {
                 if actions?.isImage == true {
                     Picker("Format", selection: Binding(

@@ -102,6 +102,9 @@ final class PlaybackState {
     private(set) var isAtEnd = true
     private(set) var isPlaying = false
     private(set) var isMuted = false
+    private(set) var hasAudio = false
+    /// No sound in the video, or removed from the export
+    var isSilent: Bool { !hasAudio || history?.removesAudio == true }
     /// Remembered between launches
     var loops = UserDefaults.standard.bool(forKey: "PlaybackLoops") {
         didSet {
@@ -177,6 +180,7 @@ final class PlaybackState {
         player.isMuted = true
         self.player = player
         self.tracks = tracks
+        hasAudio = tracks.hasAudio
         self.history = history
         self.frames = frames
         self.duration = duration
@@ -200,12 +204,12 @@ final class PlaybackState {
         muteObserver = reelPlayer.observe(\.isMuted, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in self?.isMuted = observed.isMuted }
         }
-        history.speedsChanged = { [weak self] in self?.speedsEdited() }
+        history.playbackChanged = { [weak self] in self?.playbackEdited() }
         makeReel()
     }
     
     /// An edit while playing first shows the still frame, then continues from it.
-    private func speedsEdited() {
+    private func playbackEdited() {
         if isPlaying, reverseTimer == nil {
             pause()
             resumeAfterEdit = true
@@ -224,7 +228,7 @@ final class PlaybackState {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         do {
-            reel = try PlaybackReel(tracks: tracks, frames: frames, speeds: speeds)
+            reel = try PlaybackReel(tracks: tracks, frames: frames, speeds: speeds, removesAudio: history?.removesAudio == true)
         } catch {
             reel = nil
             NSLog("Good Frame could not prepare playback: %@", String(describing: error))
@@ -462,7 +466,8 @@ final class PlaybackState {
         reelStart = nil
         reel = nil
         tracks = nil
-        history?.speedsChanged = nil
+        hasAudio = false
+        history?.playbackChanged = nil
         reelPlayer.pause()
         reelPlayer.replaceCurrentItem(with: nil)
         reelPlayer.isMuted = false
@@ -541,11 +546,12 @@ struct PlaybackControls: View {
             PlaybackReadout(playback: playback)
             /// Both speaker icons use the same space so muting cannot resize the timeline.
             Button(action: playback.toggleMute) {
-                Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Image(systemName: playback.isMuted || playback.isSilent ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .frame(width: 18, height: 18)
             }
+            .disabled(playback.isSilent)
             .accessibilityLabel(playback.isMuted ? "Unmute" : "Mute")
-            .help(playback.isMuted ? "Unmute" : "Mute")
+            .help(playback.isSilent ? "No audio" : (playback.isMuted ? "Unmute" : "Mute"))
         }
         .disabled(playback.frameCount == 0)
     }

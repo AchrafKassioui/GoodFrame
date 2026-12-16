@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 import AppKit
@@ -130,8 +130,8 @@ enum ImageError: LocalizedError {
         case .unsupported: "Open a PNG, JPEG, HEIC, or TIFF image."
         case .multipleImages: "Animated images and images with multiple pages are not supported."
         case .unreadable: "This image could not be read."
-        case .invalidCrop: "Choose output dimensions between 1 and 16384 pixels."
-        case .encodingFailed: "The cropped image could not be exported."
+        case .invalidCrop: "Choose a size between 1 and 16384 pixels."
+        case .encodingFailed: "The image could not be exported."
         case .unreadableFrame: "This video frame could not be read."
         }
     }
@@ -267,13 +267,13 @@ struct ImageQualityControls: View {
                 Spacer()
                 Text(history.imageEncoding.quality, format: .percent.precision(.fractionLength(0)))
                     .monospacedDigit()
-                CropResetButton("Reset Quality", applies: history.imageEncoding.quality != ImageEncodingSettings().quality) { history.imageEncoding.quality = ImageEncodingSettings().quality }
+                CropResetButton("Reset quality", applies: history.imageEncoding.quality != ImageEncodingSettings().quality) { history.imageEncoding.quality = ImageEncodingSettings().quality }
             }
             Slider(value: $history.imageEncoding.quality, in: 0...1, step: 0.01) { editing in
                 if editing { history.begin() } else { history.end() }
             }
             .accessibilityLabel("JPEG quality")
-            .help("Higher quality produces larger files")
+            .help("Higher quality, larger file")
         }
     }
 }
@@ -297,15 +297,15 @@ struct FillColorRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!keepsTransparency)
-            .help(keepsTransparency ? "Keep transparent areas" : "This format can't keep transparent areas")
+            .help(keepsTransparency ? "Transparent" : "No transparency in this format")
             ColorCircle(color: NSColor(fill.color), selected: !transparent) { history.imageEncoding.background = ImageBackground($0) }
                 .frame(width: 24, height: 24)
                 .help("Fill color")
-            CropResetButton("Reset Fill Color", applies: fill != ImageBackground()) { history.imageEncoding.background = ImageBackground() }
+            CropResetButton("Reset fill color", applies: fill != ImageBackground()) { history.imageEncoding.background = ImageBackground() }
         }
         .opacity(hasTransparency ? 1 : 0.4)
         .disabled(!hasTransparency)
-        .help("Fills transparent areas and space added around the crop")
+        .help("Fills transparent and added areas")
     }
 }
 

@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -185,7 +185,7 @@ enum VideoExporter {
     
     /// Export the selected crop with the chosen codec and bitrate.
     static func export(
-        source: URL, destination: URL, crop: CGRect, outputSize: CGSize, settings: EncodingSettings, speedSections: [SpeedSection] = [], fill: ImageBackground = ImageBackground(), metadata: [MetadataField: String] = [:], fileSize: @escaping @Sendable (Int64) -> Void = { _ in },
+        source: URL, destination: URL, crop: CGRect, outputSize: CGSize, settings: EncodingSettings, speedSections: [SpeedSection] = [], fill: ImageBackground = ImageBackground(), metadata: [MetadataField: String] = [:], removesAudio: Bool = false, fileSize: @escaping @Sendable (Int64) -> Void = { _ in },
         progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws {
         let asset = AVURLAsset(url: source)
@@ -194,24 +194,24 @@ enum VideoExporter {
               crop.width <= CGFloat(CropMargins.maximumDimension), crop.height <= CGFloat(CropMargins.maximumDimension),
               Int(crop.width).isMultiple(of: 2), Int(crop.height).isMultiple(of: 2)
                 else {
-            throw failure("Choose even output dimensions between 2 and 16384 pixels.")
+            throw failure("Choose an even size between 2 and 16384 pixels.")
         }
         guard outputSize.width >= 2, outputSize.height >= 2,
               outputSize.width <= CGFloat(CropMargins.maximumDimension), outputSize.height <= CGFloat(CropMargins.maximumDimension),
               Int(outputSize.width).isMultiple(of: 2), Int(outputSize.height).isMultiple(of: 2)
         else {
-            throw failure("Choose an output size between 2 and 16384 pixels.")
+            throw failure("Choose a size between 2 and 16384 pixels.")
         }
         let color = try await colorInfo(for: geometry.track)
         guard !color.isHDR || settings.codec == .hevc else {
-            throw failure("HDR video requires HEVC. Select HEVC to preserve the video's dynamic range.")
+            throw failure("HDR video needs HEVC.")
         }
         let duration = try await asset.load(.duration)
         
         /// Speed changes and skips are built in a composition. Without them, read the file directly.
         var reading: AVAsset = asset
         var videoTrack = geometry.track
-        var audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        var audioTracks = removesAudio ? [] : try await asset.loadTracks(withMediaType: .audio)
         var outputDuration = duration
         let speeding = speedSections.contains { $0.pace != .speed(1) }
         if speeding {
@@ -269,7 +269,7 @@ enum VideoExporter {
             composition.colorTransferFunction = color.transferFunction
             composition.colorYCbCrMatrix = color.matrix ?? AVVideoYCbCrMatrix_ITU_R_2020
         }
-        guard settings.isValid else { throw failure("Choose a positive supported video bitrate.") }
+        guard settings.isValid else { throw failure("Choose a valid bitrate.") }
         
         /// Store files created during this export in a temporary folder.
         let stagingDirectory = destination.deletingLastPathComponent().appendingPathComponent("GoodFrame-\(UUID().uuidString)", isDirectory: true)
@@ -323,7 +323,7 @@ enum VideoExporter {
             AVVideoCompressionPropertiesKey: compression,
         ]
         guard writer.canApply(outputSettings: videoSettings, forMediaType: .video) else {
-            throw failure("This codec or encoding configuration is unavailable on this Mac.")
+            throw failure("This Mac can't encode with these settings.")
         }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         /// Retina sizing is QuickTime metadata, kept in MOV only.
@@ -331,7 +331,7 @@ enum VideoExporter {
             videoInput.metadata = try await displayDensity(from: geometry.track, croppedSize: outputSize)
         }
         guard reader.canAdd(videoOutput), writer.canAdd(videoInput) else {
-            throw failure("Cannot configure the video pipeline.")
+            throw failure("Cannot prepare the video.")
         }
         reader.add(videoOutput)
         writer.add(videoInput)

@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -189,7 +189,7 @@ struct EditorView: View {
     
     private var closeTitle: LocalizedStringKey { busy ? "Cancel Export and Close?" : "Save Changes?" }
     private var closeMessage: LocalizedStringKey {
-        busy ? "The unfinished export will be discarded." : "Save your edits and a copy of the original media in a Good Frame file."
+        busy ? "The unfinished export will be discarded." : "Saves your edits with a copy of the original."
     }
     
     @ViewBuilder private var closeActions: some View {
@@ -290,7 +290,7 @@ struct EditorView: View {
     /// Open the sample video included with the app.
     private func loadSample() {
         guard let sampleURL = Bundle.main.url(forResource: "Good Frame Sample", withExtension: "mov") else {
-            openError = String(localized: "The bundled sample video is unavailable.")
+            openError = String(localized: "The sample video is missing.")
             return
         }
         loadMedia(sampleURL)
@@ -335,7 +335,7 @@ struct EditorView: View {
         guard unsaved else { return action() }
         let alert = NSAlert()
         alert.messageText = String(localized: "Save Changes?")
-        alert.informativeText = String(localized: "Save your edits and a copy of the original media in a Good Frame file.")
+        alert.informativeText = String(localized: "Saves your edits with a copy of the original.")
         alert.addButton(withTitle: String(localized: "Save"))
         alert.addButton(withTitle: String(localized: "Don't Save")).hasDestructiveAction = true
         alert.addButton(withTitle: String(localized: "Cancel"))
@@ -486,6 +486,7 @@ struct EditorView: View {
         MediaMetadata.write(openedImage == nil ? sourceMetadata.applying(history.metadataEdits) : history.metadataEdits, into: &metadata)
         let frameTime = openedImage == nil ? playback.pauseForExport() : nil
         let frameNumber = openedImage == nil ? playback.selectedFrame + 1 : nil
+        let title = exportTitle(sourceURL: sourceURL, frameNumber: frameNumber)
         let destination = ExportTemporaryStorage.shared.directory.appendingPathComponent("GoodFrame-\(UUID().uuidString).\(selectedSettings.format.fileExtension)")
         busy = true
         exportState.bytes = 0
@@ -526,9 +527,8 @@ struct EditorView: View {
                 let summary = ExportSummary(
                     codec: selectedSettings.format.rawValue, bitrate: 0, bytes: Int64(bytes), elapsed: Date().timeIntervalSince(started),
                     isHDR: isHDR, resolution: outputSize, imageFormat: selectedSettings.format.rawValue)
-                let suffix = frameNumber.map { "-frame-\($0)" } ?? "-framed"
                 let document = try ExportDocument(
-                    exportURL: destination, title: sourceURL.deletingPathExtension().lastPathComponent + suffix,
+                    exportURL: destination, title: title,
                     summary: summary, contentType: selectedSettings.format.contentType, parentWindow: exportWindow)
                 NSDocumentController.shared.addDocument(document)
                 document.makeWindowControllers()
@@ -536,13 +536,20 @@ struct EditorView: View {
                 handedOff = true
             } catch {
                 if Task.isCancelled {
-                    exportState.message = "Export cancelled"
+                    exportState.message = "Export canceled"
                 } else {
                     exportState.message = "Export failed"
                     exportError = error.localizedDescription
                 }
             }
         }
+    }
+    
+    /// An export takes the name of its .goodframe file. Without one, a suffix keeps it apart from the original
+    private func exportTitle(sourceURL: URL, frameNumber: Int? = nil) -> String {
+        let name = (goodFrameFile ?? sourceURL).deletingPathExtension().lastPathComponent
+        if let frameNumber { return name + "-frame-\(frameNumber)" }
+        return goodFrameFile == nil ? name + "-framed" : name
     }
     
     /// Export the crop, then open the export window.
@@ -559,6 +566,8 @@ struct EditorView: View {
         let selectedSettings = settings
         let selectedFill = history.imageEncoding.background
         let selectedMetadata = history.metadataEdits
+        let removesAudio = history.removesAudio
+        let title = exportTitle(sourceURL: sourceURL)
         let selectedSections = history.speeds.sections(
             times: playback.frames.times, duration: CMTime(seconds: duration, preferredTimescale: 600))
         let outputSize = history.outputSize(for: selectedCrop.size)
@@ -585,7 +594,7 @@ struct EditorView: View {
             do {
                 let started = Date()
                 try await VideoExporter.export(
-                    source: sourceURL, destination: destinationURL, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings, speedSections: selectedSections, fill: selectedFill, metadata: selectedMetadata,
+                    source: sourceURL, destination: destinationURL, crop: selectedCrop, outputSize: outputSize, settings: selectedSettings, speedSections: selectedSections, fill: selectedFill, metadata: selectedMetadata, removesAudio: removesAudio,
                     fileSize: { bytes in Task { @MainActor in if exportState.operation == operation { exportState.bytes = bytes } } },
                     progress: { value in Task { @MainActor in if exportState.operation == operation { exportState.progress = value } } })
                 try Task.checkCancellation()
@@ -595,7 +604,7 @@ struct EditorView: View {
                     codec: "\(selectedSettings.codec.rawValue) \(selectedSettings.container.rawValue)", bitrate: selectedSettings.megabitsPerSecond,
                     bytes: bytes, elapsed: Date().timeIntervalSince(started), isHDR: sourceIsHDR, resolution: outputSize)
                 let document = try ExportDocument(
-                    exportURL: destinationURL, title: sourceURL.deletingPathExtension().lastPathComponent + "-framed", summary: summary,
+                    exportURL: destinationURL, title: title, summary: summary,
                     contentType: selectedSettings.container.contentType, parentWindow: exportWindow)
                 NSDocumentController.shared.addDocument(document)
                 document.makeWindowControllers()
@@ -604,7 +613,7 @@ struct EditorView: View {
                 exportState.message = nil
             } catch {
                 if Task.isCancelled {
-                    exportState.message = "Export cancelled"
+                    exportState.message = "Export canceled"
                 } else {
                     exportState.message = "Export failed"
                     exportError = error.localizedDescription
@@ -886,7 +895,7 @@ struct ZoomControls: View {
             )
             .frame(width: 160)
             .accessibilityLabel("Canvas zoom")
-            .help("Adjust canvas zoom")
+            .help("Zoom")
             
             Button("Zoom In", systemImage: "plus") {
                 step(true)
@@ -912,7 +921,7 @@ struct ZoomControls: View {
             Button("Fit", action: fitVideo)
                 .buttonStyle(.plain)
                 .frame(width: 40, height: 28)
-                .help("Fit to window (⌘0)")
+                .help("Zoom to fit (⌘0)")
         }
         .padding(.horizontal, 6)
         .fixedSize()
@@ -981,7 +990,7 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         let canvasItem = NSToolbarItem(itemIdentifier: Self.canvasID)
         canvasItem.label = "Canvas Color"
         canvasItem.paletteLabel = "Canvas Color"
-        canvasItem.toolTip = "Canvas background"
+        canvasItem.toolTip = "Canvas color"
         canvasItem.autovalidates = false
         canvasReset.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: "Reset Canvas Color")
         canvasReset.isBordered = false
@@ -995,11 +1004,11 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         canvasItem.view = canvasControls
         items[Self.canvasID] = canvasItem
         
-        addButton(Self.openID, title: "Open…", symbol: "folder", help: "Open an image or video (⌘O)", action: #selector(openMedia))
+        addButton(Self.openID, title: "Open…", symbol: "folder", help: "Open (⌘O)", action: #selector(openMedia))
         addButton(Self.undoID, title: "Undo", symbol: "arrow.uturn.backward", help: "Undo (⌘Z)", action: #selector(undoEdit))
         addButton(Self.redoID, title: "Redo", symbol: "arrow.uturn.forward", help: "Redo (⇧⌘Z)", action: #selector(redoEdit))
-        addButton(Self.previewID, title: "Preview Crop", symbol: "eye", help: "Preview the crop (⌘P)", action: #selector(togglePreview))
-        addButton(Self.inspectorID, title: "Inspector", symbol: "sidebar.right", help: "Show or hide the inspector (⌥⌘I)", action: #selector(toggleInspector))
+        addButton(Self.previewID, title: "Preview", symbol: "eye", help: "Preview (⌘P)", action: #selector(togglePreview))
+        addButton(Self.inspectorID, title: "Inspector", symbol: "sidebar.right", help: "Inspector (⌥⌘I)", action: #selector(toggleInspector))
         
         /// One glass background for the complete zoom control.
         let zoomItem = NSToolbarItemGroup(itemIdentifier: Self.zoomID)
@@ -1011,7 +1020,7 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         /// The overflow menu contains actions, not the slider.
         for (title, selector) in [
             ("Zoom Out", #selector(zoomOut)), ("Zoom In", #selector(zoomIn)),
-            ("Actual Size", #selector(actualSize)), ("Fit", #selector(fitVideo))
+            ("Actual Size", #selector(actualSize)), ("Zoom to Fit", #selector(fitVideo))
         ] {
             let menuItem = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             menuItem.target = self
@@ -1059,7 +1068,8 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         items[Self.zoomID]?.isEnabled = enabled
         items[Self.canvasID]?.isEnabled = actions.loaded
         items[Self.inspectorID]?.isEnabled = enabled
-        items[Self.previewID]?.label = actions.previewOnly ? "Exit Preview" : "Preview Crop"
+        items[Self.previewID]?.label = actions.previewOnly ? "Exit Preview" : "Preview"
+        items[Self.previewID]?.toolTip = actions.previewOnly ? "Exit preview (⌘P)" : "Preview (⌘P)"
         items[Self.previewID]?.image = NSImage(systemSymbolName: actions.previewOnly ? "eye.slash" : "eye", accessibilityDescription: nil)
         zoomView.rootView = ZoomControls(
             zoom: actions.$zoom, fit: actions.$fit, enabled: enabled,

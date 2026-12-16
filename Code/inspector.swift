@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -91,9 +91,9 @@ struct InspectorView: View {
                             Text("×")
                                 .foregroundStyle(.secondary)
                             dimensionField("Height", horizontal: false)
-                            CropResetButton("Reset Crop", applies: crop != .fullImage(sourceSize, multiple: history.pixelStep)) { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) }
+                            CropResetButton("Reset crop", applies: crop != .fullImage(sourceSize, multiple: history.pixelStep)) { cropBinding.wrappedValue = .fullImage(sourceSize, multiple: history.pixelStep) }
                         }
-                        .help("Crop size in pixels")
+                        .help("Size in pixels")
                     }
                     .disabled(!loaded || busy)
                     if let imageSource {
@@ -105,7 +105,7 @@ struct InspectorView: View {
                         CropEncodingSection(
                             history: history, originalBitrate: originalBitrate, sourceMbps: sourceMbps,
                             loaded: loaded, busy: busy, isHDR: sourceIsHDR, hasTransparency: videoHasTransparency || crop.addsPadding,
-                            cropSize: CGSize(width: outputWidth, height: outputHeight))
+                            cropSize: CGSize(width: outputWidth, height: outputHeight), hasAudio: playback?.hasAudio == true)
                         if let playback, !history.exportsFrame {
                             SpeedInspectorSection(history: history, playback: playback, duration: duration)
                                 .disabled(busy)
@@ -226,6 +226,7 @@ struct CropEncodingSection: View {
     let isHDR: Bool
     let hasTransparency: Bool
     let cropSize: CGSize
+    let hasAudio: Bool
     
     var body: some View {
         CropInspectorSection("Encoding") {
@@ -245,7 +246,7 @@ struct CropEncodingSection: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    .help("MP4 plays everywhere on the web. MOV keeps Apple metadata such as Retina sizing.")
+                    .help("MP4 for the web, MOV for Apple metadata")
                 }
             }
             OutputSizeRow(history: history, cropSize: cropSize, loaded: loaded)
@@ -258,14 +259,24 @@ struct CropEncodingSection: View {
                     Spacer()
                     Text(loaded ? "\(history.bitrate.formatted(.number.precision(.fractionLength(2)).locale(CropFormatting.locale))) Mbps" : "—")
                         .monospacedDigit()
-                    CropResetButton("Match Original Bitrate", applies: history.bitrate != originalBitrate) { history.bitrate = originalBitrate }
+                    CropResetButton("Match original bitrate", applies: history.bitrate != originalBitrate) { history.bitrate = originalBitrate }
                 }
                 Slider(
                     value: $history.bitrate, in: EncodingSettings.bitrateRange(for: sourceMbps), step: 0.5,
                     onEditingChanged: { if $0 { history.begin() } else { history.end() } }
                 )
                 .accessibilityLabel("Video bitrate in Mbps")
-                .help("Higher bitrate preserves more detail and produces larger files.")
+                .help("Higher bitrate, larger file")
+                HStack {
+                    Text("Audio")
+                    Spacer()
+                    Toggle("Audio", isOn: Binding(get: { hasAudio && !history.removesAudio }, set: { history.removesAudio = !$0 }))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
+                .disabled(!hasAudio)
+                .help(hasAudio ? "Export with audio" : "No audio")
             }
         }
         .disabled(!loaded || busy)
@@ -289,9 +300,9 @@ struct OutputSizeRow: View {
                 .foregroundStyle(.secondary)
             CropDimensionField(value: outputSide(horizontal: false), maximum: CropMargins.maximumDimension, label: "Output height", history: history, showsPlaceholder: !loaded)
                 .frame(width: 64, height: 22)
-            CropResetButton("Match Crop Size", applies: history.outputWidth != nil) { history.outputWidth = nil }
+            CropResetButton("Match crop size", applies: history.outputWidth != nil) { history.outputWidth = nil }
         }
-        .help("Output size in pixels")
+        .help("Size in pixels")
     }
     
     private func outputSide(horizontal: Bool) -> Binding<Int> {
@@ -337,27 +348,26 @@ struct SpeedInspectorSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .help("Length before and after the speed changes")
-                CropResetButton("Remove All Speed Changes", applies: !speeds.isEmpty) { history.speeds = [] }
-                    .help("Remove all speed changes")
+                    .help("Duration before and after")
+                CropResetButton("Remove all speed changes", applies: !speeds.isEmpty) { history.speeds = [] }
             }
             /// The menu changes the selected keyframe's section, or the one under the playhead. The label says which.
             HStack(spacing: 8) {
                 Text("Frames \(section.first)–\(section.last)")
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .help(history.selectedSpeedIndex == nil ? "The section under the playhead" : "The selected keyframe's section")
+                    .help(history.selectedSpeedIndex == nil ? "Section at playhead" : "Selected section")
                 Spacer()
-                Button("Split at Current Frame", systemImage: "scissors") { history.splitSpeed(at: playback.selectedFrame) }
+                Button("Split at Playhead", systemImage: "scissors") { history.splitSpeed(at: playback.selectedFrame) }
                     .labelStyle(.iconOnly)
                     .disabled(!target.canSplit)
-                    .help("Split at current frame")
+                    .help("Split at playhead (⌘B)")
                 Picker("Section speed", selection: $history.targetPace) {
                     Self.paceOptions
                 }
                 .labelsHidden()
                 .fixedSize()
-                .help("Speed of this section")
+                .help("Section speed")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -399,10 +409,10 @@ struct CropFormatPicker: NSViewRepresentable {
         control.isEnabled = context.environment.isEnabled
         control.setEnabled(!isHDR, forSegment: 0)
         control.selectedSegment = ExportFormat.allCases.firstIndex(of: selection) ?? 1
-        control.setToolTip(String(localized: "H.264 supports SDR video"), forSegment: 0)
-        control.setToolTip(String(localized: "HEVC supports SDR and HDR video"), forSegment: 1)
-        control.setToolTip(String(localized: "Export the current frame as PNG"), forSegment: 2)
-        control.setToolTip(String(localized: "Export the current frame as JPEG"), forSegment: 3)
+        control.setToolTip(String(localized: "SDR only"), forSegment: 0)
+        control.setToolTip(String(localized: "SDR and HDR"), forSegment: 1)
+        control.setToolTip(String(localized: "Current frame as PNG"), forSegment: 2)
+        control.setToolTip(String(localized: "Current frame as JPEG"), forSegment: 3)
     }
     
     final class Coordinator: NSObject {
@@ -439,7 +449,7 @@ struct CropResetButton: View {
             .foregroundStyle(applies ? .secondary : .quaternary)
             .disabled(!applies)
             .frame(width: 24, height: 24)
-            .help("Reset")
+            .help(title)
     }
 }
 
@@ -469,7 +479,7 @@ struct CropExportFooter: View {
                 .controlSize(.large)
                 .tint(canExport ? CropAppearance.exportAccent : Color(nsColor: .controlColor))
                 .disabled(!canExport)
-                .help("Export the crop (⇧⌘E)")
+                .help("Export (⇧⌘E)")
                 .opacity(state.progress == nil ? 1 : 0)
                 .allowsHitTesting(state.progress == nil)
                 .accessibilityHidden(state.progress != nil)
@@ -514,17 +524,17 @@ struct CropExportFooter: View {
                     Button("Cancel", action: cancel)
                         .help("Cancel export")
                 }
-                Button("Canvas Help", systemImage: "questionmark.circle") { showHelp.toggle() }
+                Button("Shortcuts", systemImage: "questionmark.circle") { showHelp.toggle() }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .help("Canvas shortcuts")
+                    .help("Shortcuts")
                     .popover(isPresented: $showHelp) {
                         Text(
                             """
-                            Pan: hold H and drag, or use the middle or right mouse button.
-                            Zoom: CMD-Scroll.
-                            Fit: double-click.
-                            Keep crop ratio: Shift-drag a corner.
+                            Pan: H-drag, middle-drag or right-drag
+                            Zoom: ⌘-scroll
+                            Fit: double-click
+                            Keep crop ratio: ⇧-drag a corner
                             """
                         )
                         .font(.callout)

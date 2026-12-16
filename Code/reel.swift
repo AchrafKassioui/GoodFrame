@@ -23,6 +23,8 @@ struct PlaybackReel {
         let transform: CGAffineTransform
         let end: CMTime
         let audio: [(track: AVAssetTrack, range: CMTimeRange)]
+        /// Counts disabled tracks too, as the export copies them
+        let hasAudio: Bool
         
         init(asset: AVAsset, video: AVAssetTrack) async throws {
             self.asset = asset
@@ -30,10 +32,12 @@ struct PlaybackReel {
             transform = try await video.load(.preferredTransform)
             end = try await video.load(.timeRange).end
             var audio: [(track: AVAssetTrack, range: CMTimeRange)] = []
-            for track in try await asset.loadTracks(withMediaType: .audio) where try await track.load(.isEnabled) {
+            let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            for track in audioTracks where try await track.load(.isEnabled) {
                 audio.append((track, try await track.load(.timeRange)))
             }
             self.audio = audio
+            hasAudio = !audioTracks.isEmpty
         }
     }
     
@@ -52,7 +56,7 @@ struct PlaybackReel {
     private let times: VideoFrameIndex
     
     /// Nil when everything is skipped
-    init?(tracks: Tracks, frames: VideoFrameIndex, speeds: [SpeedChange]) throws {
+    init?(tracks: Tracks, frames: VideoFrameIndex, speeds: [SpeedChange], removesAudio: Bool) throws {
         guard let first = frames.times.first else { return nil }
         var pieces: [Piece] = []
         var length = CMTime.zero
@@ -70,7 +74,9 @@ struct PlaybackReel {
         
         let pass = AVMutableComposition()
         try Self.add(tracks.video, range: CMTimeRange(start: .zero, end: tracks.end), pieces: pieces, to: pass)
-        for audio in tracks.audio { try Self.add(audio.track, range: audio.range, pieces: pieces, to: pass) }
+        if !removesAudio {
+            for audio in tracks.audio { try Self.add(audio.track, range: audio.range, pieces: pieces, to: pass) }
+        }
         
         /// Half an hour of loops, then one seek back to the start
         let passes = min(1000, max(1, Int((1800 / length.seconds).rounded(.up))))

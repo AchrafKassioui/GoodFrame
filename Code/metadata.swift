@@ -6,7 +6,7 @@
 
  Achraf Kassioui
  Created 15 Dec 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
 
  */
 @preconcurrency import AVFoundation
@@ -437,7 +437,7 @@ struct MetadataRow: View {
                         .allowsHitTesting(false)
                 }
             pickerButton
-            CropResetButton("Reset \(field.name)", applies: history.metadataEdits[field] != nil) {
+            CropResetButton("Reset \(field.name.lowercased())", applies: history.metadataEdits[field] != nil) {
                 focused = false
                 history.setMetadata(field, to: nil)
                 text = original[field]
@@ -464,7 +464,7 @@ struct MetadataRow: View {
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
             .frame(width: 24, height: 24)
-            .help(field == .date ? "Choose a date" : "Choose a location on the map")
+            .help(field == .date ? "Choose date" : "Choose on map")
             .popover(isPresented: $picking, arrowEdge: .leading) {
                 if field == .date {
                     MetadataDatePicker(date: MetadataDate(text: value), apply: apply)

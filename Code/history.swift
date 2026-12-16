@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 import AppKit
@@ -35,6 +35,8 @@ struct CropEdit: Equatable, Codable {
     var outputWidth: Int? = nil
     /// Edited fields only. Empty text removes the field. Nil when nothing is edited
     var metadata: [MetadataField: String]? = nil
+    /// Nil keeps the sound, and reads files saved before this setting
+    var removesAudio: Bool? = nil
 }
 
 extension CGSize {
@@ -62,6 +64,7 @@ final class EditHistory {
     private var currentExportsFrame = false
     private var currentSpeeds: [SpeedChange] = []
     private var currentMetadata: [MetadataField: String] = [:]
+    private var currentRemovesAudio = false
     /// Videos use even dimensions. Images can be cropped one pixel at a time.
     var pixelStep = 2
     var value: CropEdit {
@@ -69,7 +72,7 @@ final class EditHistory {
             crop: currentCrop,
             encoding: encoding,
             imageEncoding: currentImageEncoding, exportsFrame: currentExportsFrame, speeds: currentSpeeds, outputWidth: currentOutputWidth,
-            metadata: currentMetadata.isEmpty ? nil : currentMetadata)
+            metadata: currentMetadata.isEmpty ? nil : currentMetadata, removesAudio: currentRemovesAudio ? true : nil)
     }
     /// Reads only width and step, not the whole edit
     func outputSize(for crop: CGSize) -> CGSize { crop.scaled(toWidth: currentOutputWidth, step: pixelStep) }
@@ -101,8 +104,8 @@ final class EditHistory {
     }
     private var transaction: CropEdit?
     @ObservationIgnored let manager = UndoManager()
-    /// Playback joins the played sections again
-    @ObservationIgnored var speedsChanged: (() -> Void)?
+    /// Speeds or audio changed, so playback joins the played sections again
+    @ObservationIgnored var playbackChanged: (() -> Void)?
     
     init() {
         manager.groupsByEvent = false
@@ -158,6 +161,14 @@ final class EditHistory {
         set {
             var edit = value
             edit.outputWidth = newValue
+            set(edit)
+        }
+    }
+    var removesAudio: Bool {
+        get { currentRemovesAudio }
+        set {
+            var edit = value
+            edit.removesAudio = newValue ? true : nil
             set(edit)
         }
     }
@@ -259,11 +270,13 @@ final class EditHistory {
         currentOutputWidth = edit.outputWidth
         currentImageEncoding = edit.imageEncoding
         currentExportsFrame = edit.exportsFrame
-        let newSpeeds = currentSpeeds != edit.speeds
+        let removesAudio = edit.removesAudio ?? false
+        let newPlayback = currentSpeeds != edit.speeds || currentRemovesAudio != removesAudio
         currentSpeeds = edit.speeds
+        currentRemovesAudio = removesAudio
         currentMetadata = edit.metadata ?? [:]
         refreshSpeedTarget()
-        if newSpeeds { speedsChanged?() }
+        if newPlayback { playbackChanged?() }
     }
     private func register(_ previous: CropEdit) {
         let grouping = !manager.isUndoing && !manager.isRedoing
@@ -273,7 +286,7 @@ final class EditHistory {
             target.apply(previous)
             target.refreshUndoState()
         }
-        manager.setActionName(String(localized: "Crop and Encoding"))
+        manager.setActionName(String(localized: "Edit"))
         if grouping { manager.endUndoGrouping() }
         refreshUndoState()
     }

@@ -24,6 +24,14 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ## Change Log
 
+### 1.9.2
+
+- Added an Audio switch, to export a video without sound.
+
+### 1.9.1
+
+- Fixed playback stalling across cuts in some cases with variable framerate videos.
+
 ### 1.9
 
 - Added Metadata editing. The original meta data is carried over unless changed.
