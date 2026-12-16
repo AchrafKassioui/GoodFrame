@@ -13,24 +13,23 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Attach explicitly requested tabs and track the active export window.
+/// Remember which window requested each new tab.
 @MainActor @Observable
-final class CropWindowRegistry {
+class CropWindowRegistry {
     static let shared = CropWindowRegistry()
     
-    private final class WindowReference {
+    private class WindowReference {
         weak var window: NSWindow?
         init(_ window: NSWindow? = nil) { self.window = window }
     }
     
     private var tabParents: [UUID: WindowReference] = [:]
-    /// Windows with an export in progress, so Quit can ask first.
+    /// Quit needs to check every window for unfinished exports.
     private(set) var exportingWindows: Set<UUID> = []
-    /// For the Dock menu
+    /// The Dock can request a window even when no editor has focus.
     @ObservationIgnored var openNewWindow: (() -> Void)?
     @ObservationIgnored private var closeObserver: NSObjectProtocol?
     @ObservationIgnored private var focusObservers: [NSObjectProtocol] = []
-    /// Save applies to the export window the user is working in.
     private(set) var activeExport: ExportDocument?
     
     private init() {
@@ -69,7 +68,6 @@ final class CropWindowRegistry {
     
 }
 
-/// The actions available in the current window, such as Open, Export, and Fit.
 struct CropWindowActions {
     var open: () -> Void
     var close: () -> Void
@@ -87,7 +85,6 @@ struct CropWindowActions {
     var matchBitrate: () -> Void
     var canOpen: Bool
     var canSave: Bool
-    /// Saving again needs no panel
     var savesInPlace: Bool
     var canExport: Bool
     var canEdit: Bool
@@ -105,7 +102,6 @@ extension FocusedValues {
     @Entry var cropPlayback: PlaybackState?
 }
 
-/// The app menus and their keyboard shortcuts.
 struct CropWindowCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.cropWindowActions) private var actions
@@ -131,12 +127,11 @@ struct CropWindowCommands: Commands {
             Button("Close File") { actions?.close() }
                 .disabled(actions?.canEdit != true)
         }
-        /// Export and save the result, followed by the standard Close commands.
         CommandGroup(before: .saveItem) {
             Button(actions?.isImage == true ? "Export Image…" : (history?.exportsFrame == true ? "Export Current Frame…" : "Export Video…")) { actions?.export() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(actions?.canExport != true)
-            /// The export window in front saves its export. An editor window saves its .goodframe file
+            /// The front window decides whether Save writes an export or an edit.
             Button(CropWindowRegistry.shared.activeExport == nil && actions?.savesInPlace == true ? "Save" : "Save…") {
                 if let export = CropWindowRegistry.shared.activeExport { export.save(nil) } else { actions?.save() }
             }
@@ -196,7 +191,7 @@ struct CropWindowCommands: Commands {
             Button("Reset Crop") { actions?.resetCrop() }
                 .disabled(actions?.canEdit != true)
         }
-        /// Like the inspector: split at the playhead, and set the speed of the selected keyframe's section or the one under the playhead.
+        /// Split at the playhead. Apply speed changes to the selected section.
         CommandMenu("Speed") {
             Group {
                 Button("Split at Playhead") { history?.splitSpeed(at: playback?.selectedFrame ?? 0) }
@@ -275,13 +270,11 @@ struct CropWindowCommands: Commands {
     
     private var speeds: [SpeedChange] { history?.speeds ?? [] }
     
-    /// Give the menu the same quality range as the inspector slider.
     private func adjustQuality(by amount: Double) {
         guard let history else { return }
         history.imageEncoding.quality = min(1, max(0, history.imageEncoding.quality + amount))
     }
     
-    /// Change video bitrate in half-megabit steps.
     private func adjustBitrate(by amount: Double) {
         guard let history, let actions else { return }
         history.bitrate = min(actions.bitrateRange.upperBound, max(actions.bitrateRange.lowerBound, history.bitrate + amount))

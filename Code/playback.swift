@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -14,11 +14,11 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// The presentation time of every video frame, including variable-frame-rate recordings.
+/// Use actual frame timestamps because recordings can change frame rate.
 struct VideoFrameIndex: Sendable {
     let times: [CMTime]
     
-    /// Read frame positions without decoding the video pixels.
+    /// Index the samples without decoding their pixels.
     static func load(asset: AVAsset, track: AVAssetTrack, duration: Double) throws -> VideoFrameIndex {
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
@@ -49,9 +49,8 @@ struct VideoFrameIndex: Sendable {
         return VideoFrameIndex(times: uniqueTimes)
     }
     
-    /// Find the frame visible at this playback time.
     func frame(at time: CMTime) -> Int {
-        /// The player rounds times down, which can land just before a frame's start.
+        /// Allow for rounding just before a frame boundary.
         let time = CMTimeAdd(time, PlaybackReel.tolerance)
         var lowerBound = 0
         var upperBound = times.count
@@ -67,12 +66,11 @@ struct VideoFrameIndex: Sendable {
     }
 }
 
-/// Read the selected frame at full resolution with its original colors and HDR.
 enum VideoFrameExporter {
     static func image(from url: URL, at time: CMTime) async throws -> ImageSource {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        /// Keep the displayed proportions, including videos with non-square pixels.
+        /// Preserve the displayed aspect ratio even with non-square pixels.
         generator.apertureMode = .cleanAperture
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
@@ -89,36 +87,31 @@ enum VideoFrameExporter {
     }
 }
 
-/// Two players. One shows the still frame and follows every seek. The other plays the reel on top, and only shows while moving.
-/// Remove playback observers when the video is closed or replaced.
+/// One player seeks to exact frames. A second plays the edited reel above it.
 @MainActor @Observable
-final class PlaybackState {
+class PlaybackState {
     private(set) var position = 0.0
     private(set) var selectedFrame = 0 {
         didSet { if selectedFrame != oldValue { playheadMoved() } }
     }
-    /// Stored: updates only at the ends
+    /// Let the buttons observe the endpoints without tracking every frame.
     private(set) var isAtStart = true
     private(set) var isAtEnd = true
     private(set) var isPlaying = false
     private(set) var isMuted = false
     private(set) var hasAudio = false
-    /// No sound in the video, or removed from the export
     var isSilent: Bool { !hasAudio || history?.removesAudio == true }
-    /// Remembered between launches
     var loops = UserDefaults.standard.bool(forKey: "PlaybackLoops") {
         didSet {
             UserDefaults.standard.set(loops, forKey: "PlaybackLoops")
             updateReelEnd()
         }
     }
-    /// Remembered between launches
     var followsMovedKeyframe = UserDefaults.standard.object(forKey: "FollowsMovedKeyframe") as? Bool ?? true {
         didSet { UserDefaults.standard.set(followsMovedKeyframe, forKey: "FollowsMovedKeyframe") }
     }
     private(set) var duration = 0.0
     private(set) var frames = VideoFrameIndex(times: [])
-    /// Read when needed, not tracked
     @ObservationIgnored private weak var history: EditHistory?
     private var speeds: [SpeedChange] { history?.speeds ?? [] }
     @ObservationIgnored private var player: AVPlayer?
@@ -157,7 +150,6 @@ final class PlaybackState {
         }
     }
     
-    /// The canvas layers for the still frame and the reel
     func attach(still: AVPlayerLayer, reel: AVPlayerLayer) {
         guard stillLayer !== still || reelLayer !== reel else { return }
         stillLayer = still
@@ -192,7 +184,7 @@ final class PlaybackState {
         timeObserver = reelPlayer.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 60), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.reelMoved(to: time) }
         }
-        /// Something else stopped the sound, such as unplugged headphones
+        /// Playback can stop outside the app, for example when headphones disconnect.
         rateObserver = reelPlayer.observe(\.rate, options: [.new]) { [weak self] observed, _ in
             Task { @MainActor in
                 guard let self, self.isPlaying, self.reverseTimer == nil, self.reelStart == nil, observed.rate == 0,
@@ -208,7 +200,7 @@ final class PlaybackState {
         makeReel()
     }
     
-    /// An edit while playing first shows the still frame, then continues from it.
+    /// Hold the current frame while rebuilding the reel after an edit.
     private func playbackEdited() {
         if isPlaying, reverseTimer == nil {
             pause()
@@ -217,7 +209,6 @@ final class PlaybackState {
         if reelVisible, seekTarget != nil { reelOutdated = true } else { makeReel() }
     }
     
-    /// Join the played sections
     private func makeReel() {
         guard player != nil, let tracks else { return }
         let resume = resumeAfterEdit || (isPlaying && reverseTimer == nil)
@@ -239,7 +230,7 @@ final class PlaybackState {
             return
         }
         let item = AVPlayerItem(asset: reel.asset)
-        /// The export uses the same pitch correction
+        /// Use the same pitch correction as the exported audio.
         item.audioTimePitchAlgorithm = .spectral
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.reelEnded() }
@@ -254,14 +245,14 @@ final class PlaybackState {
         if resume { play() }
     }
     
-    /// Without Loop, playback ends with the current pass.
+    /// Turning Loop off lets the current pass finish.
     private func updateReelEnd() {
         guard let reel else { return }
         reelEnd = reel.end(ofPass: loops ? reel.passes - 1 : reel.pass(at: reelStart ?? reelPlayer.currentTime()))
         reelPlayer.currentItem?.forwardPlaybackEndTime = reelEnd
     }
     
-    /// The end of a pass still shows its last frame.
+    /// At the end of a pass, hold its last frame.
     private func shownFrame(of reel: PlaybackReel, at time: CMTime) -> Int {
         reel.frame(at: CMTimeMinimum(time, CMTimeSubtract(reelEnd, CMTime(value: 1, timescale: 10_000))))
     }
@@ -289,13 +280,13 @@ final class PlaybackState {
         history?.playheadMoved(to: selectedFrame)
     }
     
-    /// Silence the canvas video while checking the crop.
+    /// Preview mute leaves the exported audio unchanged.
     func toggleMute() {
         reelPlayer.isMuted.toggle()
         isMuted = reelPlayer.isMuted
     }
     
-    /// Stop on the frame being shown. The reel stays up until the still frame is ready under it.
+    /// Keep the reel visible until the still player reaches the frame where we paused.
     func pause() {
         let reversing = reverseTimer != nil
         clearFrameHold()
@@ -303,7 +294,7 @@ final class PlaybackState {
         resumeAfterEdit = false
         guard isPlaying else { return }
         isPlaying = false
-        /// Backward holds only move the still frame
+        /// Reverse playback uses only the still player.
         if reversing { return }
         let started = reelStart == nil
         reelPlayer.pause()
@@ -311,7 +302,7 @@ final class PlaybackState {
         if started, let reel { seek(to: shownFrame(of: reel, at: reelPlayer.currentTime())) }
     }
     
-    /// Freeze the selected frame when Export is clicked.
+    /// Capture the frame at the instant the user requests an export.
     func pauseForExport() -> CMTime? {
         pause()
         guard frames.times.indices.contains(selectedFrame) else { return nil }
@@ -327,13 +318,13 @@ final class PlaybackState {
         }
     }
     
-    /// Start on a played frame. With none left ahead, start over.
+    /// Skip ahead to a playable frame or wrap to the beginning.
     private func play() {
         let next = reachedEnd || isAtEnd ? nil : speeds.playedFrame(from: selectedFrame)
         if let frame = next ?? speeds.playedFrame(from: 0) { play(from: frame) }
     }
     
-    /// The still frame moves there at once. The reel takes over when it starts moving.
+    /// Show the starting frame until the reel starts moving.
     private func play(from frame: Int) {
         guard let reel, let start = reel.time(ofFrame: frame) else { return }
         seek(to: frame)
@@ -354,25 +345,22 @@ final class PlaybackState {
         }
     }
     
-    /// Step one frame and leave playback paused.
     func step(by amount: Int) {
         pause()
         seek(to: selectedFrame + amount)
     }
     
-    /// A tap steps once. Holding the key starts normal-speed playback.
+    /// A tap advances one frame. A hold starts continuous playback.
     func beginFrameHold(direction: Int) {
         guard player != nil, frameCount > 0 else { return }
         step(by: direction)
         heldDirection = direction
         holdTask = Task { @MainActor [weak self] in
-            /// Distinguish a quick frame tap from a held key.
             do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
             self?.startHeldPlayback()
         }
     }
     
-    /// Stop on an exact frame when the key is released or the window loses focus.
     func endFrameHold() {
         guard heldDirection != nil else { return }
         pause()
@@ -391,7 +379,7 @@ final class PlaybackState {
         if heldDirection > 0 {
             play()
         } else {
-            /// Scrub backward at normal speed using the same seeks as the timeline.
+            /// Scrub backward at normal speed using the source timestamps.
             let startTime = position
             let startUptime = ProcessInfo.processInfo.systemUptime
             let interval = min(1.0 / 60, duration / Double(frameCount))
@@ -410,7 +398,7 @@ final class PlaybackState {
         }
     }
     
-    /// Pause while dragging the timeline. Resume afterward if the video was playing.
+    /// Resume after a scrub only if playback was running when it began.
     func setScrubbing(_ editing: Bool) {
         scrubbing = editing
         if editing {
@@ -424,7 +412,7 @@ final class PlaybackState {
         }
     }
     
-    /// Keep the latest requested frame while the player finishes its current seek.
+    /// While a seek is in flight, keep only the latest request.
     private func seek(to requested: Int) {
         guard player != nil, frameCount > 0 else { return }
         selectedFrame = min(max(0, requested), frameCount - 1)
@@ -434,7 +422,7 @@ final class PlaybackState {
         performPendingSeek()
     }
     
-    /// Finish one seek before starting the next, as recommended in Apple's QA1820.
+    /// Let each seek finish before starting another (Apple QA1820).
     private func performPendingSeek() {
         guard !seekInProgress, let target = seekTarget, let player,
               player.currentItem?.status == .readyToPlay else { return }
@@ -499,13 +487,13 @@ final class PlaybackState {
     }
 }
 
-/// The only part that reads the playhead every frame
+/// Isolate per-frame updates to the time display.
 struct PlaybackReadout: View {
     let playback: PlaybackState
     
     var body: some View {
         let total = playback.frameCount
-        /// The widest text holds the space, so the timeline never resizes.
+        /// Reserve the widest readout so the controls stay put.
         Text(verbatim: "\(total)/\(total)")
             .hidden()
             .overlay(alignment: .trailing) {
@@ -519,7 +507,6 @@ struct PlaybackReadout: View {
     }
 }
 
-/// Playback, frame scrubbing, frame stepping, time, and mute.
 struct PlaybackControls: View {
     @Bindable var playback: PlaybackState
     let history: EditHistory
@@ -544,7 +531,7 @@ struct PlaybackControls: View {
                 .alignmentGuide(VerticalAlignment.center) { $0.height - FrameTimelineSlider.handleReach }
                 .disabled(playback.frameCount < 2)
             PlaybackReadout(playback: playback)
-            /// Both speaker icons use the same space so muting cannot resize the timeline.
+            /// Reserve the same width for both speaker icons.
             Button(action: playback.toggleMute) {
                 Image(systemName: playback.isMuted || playback.isSilent ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .frame(width: 18, height: 18)
@@ -557,7 +544,6 @@ struct PlaybackControls: View {
     }
 }
 
-/// Native frame buttons share the keyboard's tap and hold behavior.
 struct FramePlaybackButton: NSViewRepresentable {
     let playback: PlaybackState
     let direction: Int
@@ -592,8 +578,8 @@ struct FramePlaybackButton: NSViewRepresentable {
     }
 }
 
-/// Release stops playback. Keyboard and accessibility clicks still step one frame.
-final class FrameHoldButton: NSButton {
+/// A mouse release ends the hold. Keyboard and accessibility actions step once.
+class FrameHoldButton: NSButton {
     weak var playback: PlaybackState?
     var direction = 1
     private var trackingMouse = false
@@ -619,7 +605,7 @@ final class FrameHoldButton: NSButton {
         playback?.beginFrameHold(direction: direction)
     }
     
-    /// Leaving the button stops the hold. Dragging back onto it starts it again.
+    /// Drag out to pause the hold and back in to resume.
     override func mouseDragged(with event: NSEvent) {
         guard trackingMouse else { return }
         let inside = isEnabled && bounds.contains(convert(event.locationInWindow, from: nil))

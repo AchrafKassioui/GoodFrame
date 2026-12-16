@@ -12,10 +12,8 @@
 import AppKit
 import SwiftUI
 
-/// Colors for the canvas, crop rectangle, handles, and export button.
 enum CropAppearance {
     static let exportAccent = Color(red: 225.0 / 255.0, green: 0, blue: 0)
-    /// Default canvas colors for light and dark appearance.
     static let canvas = NSColor(name: "CanvasBackground") { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return NSColor(white: isDark ? 0.20 : 0.78, alpha: 1)
@@ -25,7 +23,6 @@ enum CropAppearance {
     static let excludedArea = NSColor.black.withAlphaComponent(0.45)
 }
 
-/// The four-arrow cursor for moving the crop rectangle.
 @MainActor
 enum CropCursors {
     static let moveCrop: NSCursor = {
@@ -60,20 +57,18 @@ enum CropCursors {
     }()
 }
 
-/// Positions the timeline and leaves room for it when fitting the video.
+/// Fit leaves room for the playback controls below the picture.
 struct CropWorkspaceLayout {
     let size: CGSize
     let playbackHeight: CGFloat
-    /// The timeline spans the canvas, 24 points from each side
     var playbackWidth: CGFloat { max(240, size.width - 48) }
     var playbackCenter: CGPoint { CGPoint(x: size.width / 2, y: size.height - 20 - playbackHeight / 2) }
     var framingInsets: NSEdgeInsets { NSEdgeInsets(top: 0, left: 0, bottom: playbackHeight + 40, right: 0) }
 }
 
-/// Zoom levels for the plus and minus buttons. Each step changes the size by the same proportion.
+/// Each full step multiplies the zoom by the same factor.
 enum CropZoomStops {
     static let minimum = 0.1
-    /// Maximum zoom. Set 10 for 1000%.
     static let maximum = 10.0
     static var range: ClosedRange<Double> { minimum...maximum }
     static let values: [Double] = {
@@ -89,7 +84,7 @@ enum CropZoomStops {
     }
 }
 
-/// Use English number formatting, such as 15.4 MB.
+/// Use a decimal point regardless of the Mac’s region.
 enum CropFormatting {
     static let locale = Locale(identifier: "en_US")
     static let seconds = FloatingPointFormatStyle<Double>.number

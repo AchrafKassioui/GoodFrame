@@ -15,7 +15,6 @@ import UniformTypeIdentifiers
 import ImageIO
 import CoreImage
 
-/// PNG keeps transparency. JPEG uses a background color and a quality setting.
 struct ImageEncodingSettings: Equatable, Sendable, Codable {
     enum Format: String, CaseIterable, Sendable, Codable {
         case png = "PNG"
@@ -29,12 +28,11 @@ struct ImageEncodingSettings: Equatable, Sendable, Codable {
     var background = ImageBackground()
 }
 
-/// Fills transparent areas. Formats without transparency always use the color.
+/// Use the fill color wherever the format cannot preserve transparency.
 struct ImageBackground: Equatable, Sendable, Codable {
     var red = 1.0
     var green = 1.0
     var blue = 1.0
-    /// PNG keeps transparent areas
     var transparent = true
     
     var color: Color { Color(.sRGB, red: red, green: green, blue: blue, opacity: 1) }
@@ -50,7 +48,7 @@ struct ImageBackground: Equatable, Sendable, Codable {
         transparent = false
     }
     
-    /// Edits saved before Transparent existed open as before.
+    /// An unspecified fill keeps transparency.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         red = try values.decode(Double.self, forKey: .red)
@@ -60,14 +58,12 @@ struct ImageBackground: Equatable, Sendable, Codable {
     }
 }
 
-/// The full-resolution image used by the crop canvas and export.
 struct ImageSource: @unchecked Sendable {
     static let supportedTypes: [UTType] = [.png, .jpeg, .heic, .heif, .tiff]
     let image: CGImage
     let type: UTType
     let bytes: Int64
     let colorProfileName: String?
-    /// The file's metadata dictionaries
     var properties: [CFString: Any] = [:]
     
     var isHDR: Bool {
@@ -85,7 +81,7 @@ struct ImageSource: @unchecked Sendable {
         return type.preferredFilenameExtension?.uppercased() ?? "Image"
     }
     
-    /// Apply the file's orientation so the crop fields match the upright image.
+    /// Apply orientation before measuring the crop.
     static func load(_ url: URL) throws -> ImageSource {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let identifier = CGImageSourceGetType(source), let type = UTType(identifier as String),
@@ -121,7 +117,6 @@ struct ImageSource: @unchecked Sendable {
     }
 }
 
-/// Errors shown when an image or video frame cannot be read or exported.
 enum ImageError: LocalizedError {
     case unsupported, multipleImages, unreadable, invalidCrop, encodingFailed, unreadableFrame
     
@@ -137,7 +132,6 @@ enum ImageError: LocalizedError {
     }
 }
 
-/// Crop at the original pixel size and save the image, its color profile, and the given metadata.
 enum ImageExporter {
     private static let imageContext = CIContext(options: [.cacheIntermediates: false])
     
@@ -147,14 +141,14 @@ enum ImageExporter {
         let maximum = CGFloat(CropMargins.maximumDimension)
         guard crop.width >= 1, crop.height >= 1, crop == crop.integral, crop.width <= maximum, crop.height <= maximum,
               outputSize.width >= 1, outputSize.height >= 1, outputSize.width <= maximum, outputSize.height <= maximum else { throw ImageError.invalidCrop }
-        /// HDR in half floats
+        /// Half floats preserve highlights above the SDR range.
         let format: CIFormat = source.isHDR ? .RGBAh : (source.image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8)
         let colorSpace = source.image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let cropped: CGImage
         if bounds.contains(crop), let image = source.image.cropping(to: crop) {
             cropped = image
         } else {
-            /// Place the original pixels inside a larger transparent image.
+            /// Leave room for padding outside the source bounds.
             let outputBounds = CGRect(origin: .zero, size: crop.size)
             let original = CIImage(cgImage: source.image).transformed(by: CGAffineTransform(translationX: -crop.minX, y: crop.maxY - bounds.height))
             let clear = CIImage(color: .clear).cropped(to: outputBounds)
@@ -164,7 +158,7 @@ enum ImageExporter {
         }
         let sized: CGImage
         if outputSize != crop.size {
-            /// Bilinear, halving first: Lanczos rings around alpha edges
+            /// Shrink in stages to avoid halos along transparent edges.
             let outputBounds = CGRect(origin: .zero, size: outputSize)
             var resized = CIImage(cgImage: cropped).clampedToExtent().samplingLinear()
             var scaleX = outputSize.width / crop.width
@@ -188,20 +182,18 @@ enum ImageExporter {
         var properties = metadata
         properties[kCGImageDestinationOptimizeColorForSharing] = false
         if source.isHDR {
-            /// PNG stores the HDR pixels. JPEG includes an HDR gain map and an SDR image.
+            /// PNG stores HDR directly. JPEG pairs an SDR image with a gain map.
             properties[kCGImageDestinationEncodeRequest] = settings.format == .png
             ? kCGImageDestinationEncodeToISOHDR : kCGImageDestinationEncodeToISOGainmap
         }
         if settings.format == .jpeg {
             properties[kCGImageDestinationLossyCompressionQuality] = min(1, max(0, settings.quality))
             if source.hasTransparency || !bounds.contains(crop) {
-                /// JPEG fills transparent pixels with the selected color.
                 properties[kCGImageDestinationBackgroundColor] = settings.background.cgColor
             }
         }
         var filled = sized
         if settings.format == .png && !settings.background.transparent && (source.hasTransparency || !bounds.contains(crop)) {
-            /// PNG with a fill color: the transparent areas take the color.
             let outputBounds = CGRect(x: 0, y: 0, width: sized.width, height: sized.height)
             let fill = CIImage(color: CIColor(cgColor: settings.background.cgColor)).cropped(to: outputBounds)
             guard let image = imageContext.createCGImage(
@@ -211,7 +203,7 @@ enum ImageExporter {
         }
         let output: CGImage
         if source.isHDR && settings.format == .png && filled.colorSpace.map({ CGColorSpaceUsesITUR_2100TF($0) }) != true {
-            /// PNG needs a nonlinear HDR profile to store floating-point HDR pixels.
+            /// Encode floating-point HDR pixels with a nonlinear profile for PNG.
             let colorSpace = CGColorSpace(name: CGColorSpace.itur_2100_PQ)!
             guard let rendered = imageContext.createCGImage(
                 CIImage(cgImage: filled), from: CGRect(x: 0, y: 0, width: filled.width, height: filled.height),
@@ -226,7 +218,6 @@ enum ImageExporter {
     }
 }
 
-/// Choose PNG or JPEG, with JPEG quality and a background for transparent images.
 struct ImageEncodingSection: View {
     @Bindable var history: EditHistory
     let hasTransparency: Bool
@@ -249,14 +240,13 @@ struct ImageEncodingSection: View {
                 .fixedSize()
             }
             OutputSizeRow(history: history, cropSize: cropSize, loaded: loaded)
-            /// Above Quality, which only JPEG has, so it stays in place
+            /// Keep the fill control in place when JPEG quality appears.
             FillColorRow(history: history, keepsTransparency: history.imageEncoding.format == .png, hasTransparency: hasTransparency)
             ImageQualityControls(history: history)
         }
     }
 }
 
-/// JPEG quality.
 struct ImageQualityControls: View {
     @Bindable var history: EditHistory
     
@@ -278,7 +268,7 @@ struct ImageQualityControls: View {
     }
 }
 
-/// Transparent or a color, for transparent pixels and space added around the crop. Dimmed when there is nothing to fill.
+/// The fill only matters where the image is transparent or the crop adds space.
 struct FillColorRow: View {
     @Bindable var history: EditHistory
     let keepsTransparency: Bool
@@ -309,7 +299,6 @@ struct FillColorRow: View {
     }
 }
 
-/// A checkerboard circle that stands for transparency.
 struct TransparentSwatch: View {
     let selected: Bool
     
@@ -332,7 +321,6 @@ struct TransparentSwatch: View {
     }
 }
 
-/// A color circle that opens the color panel.
 struct ColorCircle: NSViewRepresentable {
     let color: NSColor
     var selected = false
@@ -348,7 +336,6 @@ struct ColorCircle: NSViewRepresentable {
     }
 }
 
-/// Show the exported image and its file information before saving.
 struct ExportImageView: View {
     let image: NSImage
     let summary: ExportSummary

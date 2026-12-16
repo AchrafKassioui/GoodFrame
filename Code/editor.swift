@@ -18,7 +18,7 @@ struct EditorView: View {
     let windowIdentity: UUID
     init(windowIdentity: UUID = UUID()) { self.windowIdentity = windowIdentity }
     @State private var source: SourceFile?
-    /// The .goodframe file this edit was opened from or saved to
+    /// Save targets the document. Export reads from the source media.
     @State private var goodFrameFile: URL?
     @State private var savedEdit = CropEdit()
     @State private var saveError: String?
@@ -58,7 +58,7 @@ struct EditorView: View {
     
     private var loaded: Bool { source != nil }
     private var unsaved: Bool { loaded && history.value != savedEdit }
-    /// An empty editor can receive a Finder file. Occupied editors let SwiftUI open another scene.
+    /// Let Finder reuse this window only while it’s empty.
     private var incomingFileEvents: Set<String> { !loaded && !busy ? ["*"] : [] }
     private var isImage: Bool { imageSource != nil }
     private var outputWidth: Int { Int(sourceSize.width) - crop.left - crop.right }
@@ -70,7 +70,6 @@ struct EditorView: View {
         && (isImage || (outputWidth.isMultiple(of: 2) && outputHeight.isMultiple(of: 2)))
     }
     
-    /// The image or video canvas, inspector, and video timeline.
     var body: some View {
         GeometryReader { geometry in
             let layout = CropWorkspaceLayout(size: geometry.size, playbackHeight: player == nil ? 0 : playbackHeight)
@@ -122,7 +121,6 @@ struct EditorView: View {
             }
         }
         .environment(\.locale, CropFormatting.locale)
-        /// Get the product name from project settings and display in title bar
         .navigationTitle(goodFrameFile?.deletingPathExtension().lastPathComponent ?? source?.url.lastPathComponent ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""))
         .background {
             EditorToolbar(
@@ -139,11 +137,10 @@ struct EditorView: View {
         .focusedSceneValue(\.cropPlayback, loaded && !isImage && !busy ? playback : nil)
         .focusedSceneValue(\.cropWindowActions, windowActions)
         .onDrop(of: [UTType.fileURL.identifier], isTargeted: $dropTargeted, perform: receiveMedia)
-        /// Open files sent by Finder, including drops onto the app icon.
         .onOpenURL { url in
             if url.isFileURL { loadMedia(url) }
         }
-        /// SwiftUI reuses an empty editor or opens a new one according to the Mac's tab preference.
+        /// Let the Mac’s tab preference decide where new files open.
         .handlesExternalEvents(preferring: incomingFileEvents, allowing: incomingFileEvents)
         .onExitCommand { previewOnly = false }
         .onChange(of: history.exportsFrame) {
@@ -164,7 +161,6 @@ struct EditorView: View {
         } message: {
             Text(exportError ?? "")
         }
-        /// Ask before closing a window that is exporting, or has unsaved changes.
         .dismissalConfirmationDialog(closeTitle, shouldPresent: busy || unsaved) {
             closeActions
         } message: {
@@ -182,7 +178,6 @@ struct EditorView: View {
         }
     }
     
-    /// An alert shows while its message is set
     private func isShown(_ message: Binding<String?>) -> Binding<Bool> {
         Binding(get: { message.wrappedValue != nil }, set: { if !$0 { message.wrappedValue = nil } })
     }
@@ -205,7 +200,6 @@ struct EditorView: View {
         }
     }
     
-    /// Show or hide the inspector with an animation.
     private func toggleInspector() { withAnimation { showInspector.toggle() } }
     
     private func undoEdit() { CropUndoRouting.perform(history, redo: false) }
@@ -229,7 +223,7 @@ struct EditorView: View {
         cameraRequest += 1
     }
     
-    /// Animate one zoom step while keeping the current part of the video in view.
+    /// Keep the current pan when stepping through zoom levels.
     private func requestZoomStep(increasing: Bool) {
         zoom = CropZoomStops.next(from: zoom, increasing: increasing)
         fit = false
@@ -237,7 +231,6 @@ struct EditorView: View {
         cameraRequest += 1
     }
     
-    /// Connect menu commands to this window.
     private var windowActions: CropWindowActions {
         CropWindowActions(
             open: openMedia, close: { handleUnsavedChanges(then: closeMedia) }, save: { saveEdit() }, export: exportMedia, fit: requestFit, actualSize: requestActualSize,
@@ -253,7 +246,6 @@ struct EditorView: View {
     
     private func resetCanvasColor() { canvasColor = Color(nsColor: CropAppearance.canvas) }
     
-    /// Open an image or video dropped onto the window.
     private func receiveMedia(_ providers: [NSItemProvider]) -> Bool {
         guard !busy, let provider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }) else { return false }
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, error in
@@ -267,7 +259,7 @@ struct EditorView: View {
         return true
     }
     
-    /// Open clipboard media only when this editor is empty.
+    /// Pasting media should never replace an open edit.
     private func pasteMedia() {
         guard !loaded && !busy else { return }
         do {
@@ -278,7 +270,6 @@ struct EditorView: View {
         }
     }
     
-    /// Choose an image or video to crop.
     private func openMedia() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie, .video, GoodFrameFile.type] + ImageSource.supportedTypes
@@ -287,7 +278,6 @@ struct EditorView: View {
         loadMedia(selectedURL)
     }
     
-    /// Open the sample video included with the app.
     private func loadSample() {
         guard let sampleURL = Bundle.main.url(forResource: "Good Frame Sample", withExtension: "mov") else {
             openError = String(localized: "The sample video is missing.")
@@ -296,7 +286,6 @@ struct EditorView: View {
         loadMedia(sampleURL)
     }
     
-    /// Close the file and return to the empty screen.
     private func closeMedia() {
         guard !busy else { return }
         NSApp.keyWindow?.makeFirstResponder(nil)
@@ -325,12 +314,11 @@ struct EditorView: View {
         exportState.message = nil
     }
     
-    /// Unsaved changes are saved or discarded first, or the new file isn't opened
     private func loadMedia(_ selectedURL: URL, pastedFile: PastedMediaFile? = nil) {
         handleUnsavedChanges { openFile(selectedURL, pastedFile: pastedFile) }
     }
     
-    /// Asks before unsaved changes are replaced or closed
+    /// Finish or discard the current edit before replacing it or closing the window.
     private func handleUnsavedChanges(then action: @escaping () -> Void) {
         guard unsaved else { return action() }
         let alert = NSAlert()
@@ -346,14 +334,13 @@ struct EditorView: View {
         }
     }
     
-    /// Open the file, read its size, and show the inspector.
     private func openFile(_ selectedURL: URL, pastedFile: PastedMediaFile?) {
         exportState.progress = nil
         busy = true
         Task { @MainActor in
             defer { busy = false }
             do {
-                /// A .goodframe file opens the media inside it, with its saved edit
+                /// A document pairs its own copy of the media with the saved edit.
                 let file = GoodFrameFile.isGoodFrameFile(selectedURL) ? try GoodFrameFile.read(selectedURL) : nil
                 let mediaURL = file?.media ?? selectedURL
                 let contentType = try mediaURL.resourceValues(forKeys: [.contentTypeKey]).contentType
@@ -435,7 +422,7 @@ struct EditorView: View {
         }
     }
     
-    /// Saves to the .goodframe file, asking where the first time. The next action runs once saved
+    /// Continue the pending action only after the save succeeds.
     private func saveEdit(then next: (() -> Void)? = nil) {
         guard loaded, !busy, let media = locateSource() else { return }
         let destination: URL
@@ -453,7 +440,7 @@ struct EditorView: View {
         Task { @MainActor in
             do {
                 let inside = try await Task.detached(priority: .userInitiated) { try GoodFrameFile.write(edit, media: media, to: destination) }.value
-                /// From now on the window works from the copy inside, as when the file is opened
+                /// Switch to the packaged copy so the original can move or disappear.
                 source = try SourceFile(url: inside)
                 goodFrameFile = destination
                 savedEdit = edit
@@ -473,15 +460,14 @@ struct EditorView: View {
         }
     }
     
-    /// Export an opened image or the selected video frame, then open the export window.
     private func exportImage(sourceURL: URL) {
-        /// Remember which window started this export.
+        /// The user may switch windows before the export finishes.
         let exportWindow = NSApp.keyWindow
         let selectedCrop = crop.rectangle(in: sourceSize)
         let selectedSettings = history.imageEncoding
         let outputSize = history.outputSize(for: selectedCrop.size)
         let openedImage = imageSource
-        /// An opened image carries its own metadata. A video frame takes the video's.
+        /// A frame inherits metadata from its video.
         var metadata = openedImage.map { MediaMetadata.carriedImageProperties($0.properties) } ?? [:]
         MediaMetadata.write(openedImage == nil ? sourceMetadata.applying(history.metadataEdits) : history.metadataEdits, into: &metadata)
         let frameTime = openedImage == nil ? playback.pauseForExport() : nil
@@ -545,16 +531,14 @@ struct EditorView: View {
         }
     }
     
-    /// An export takes the name of its .goodframe file. Without one, a suffix keeps it apart from the original
+    /// Use the document name or add a suffix to the source name.
     private func exportTitle(sourceURL: URL, frameNumber: Int? = nil) -> String {
         let name = (goodFrameFile ?? sourceURL).deletingPathExtension().lastPathComponent
         if let frameNumber { return name + "-frame-\(frameNumber)" }
         return goodFrameFile == nil ? name + "-framed" : name
     }
     
-    /// Export the crop, then open the export window.
     private func exportMedia() {
-        /// Remember which window started this export.
         let exportWindow = NSApp.keyWindow
         NSApp.keyWindow?.makeFirstResponder(nil)
         guard canExport, let sourceURL = locateSource() else { return }
@@ -624,7 +608,6 @@ struct EditorView: View {
     
 }
 
-/// Highlight the file drop area using the window's corner shape.
 struct DropHighlightView: View {
     var body: some View {
         if #available(macOS 26.0, *) {
@@ -639,14 +622,12 @@ struct DropHighlightView: View {
     }
 }
 
-/// Invite the user to open or drop a file when the canvas is empty.
 struct EmptyCanvasView: View {
     let open: () -> Void
     let sample: () -> Void
     
     var body: some View {
         VStack(spacing: 32) {
-            /// The app's icon welcomes a new image or video.
             Image("good-frame-768-light-drop")
                 .resizable()
                 .scaledToFit()
@@ -675,7 +656,7 @@ struct EmptyCanvasView: View {
 
 // MARK: Editor Controls
 
-/// Read a copied image or video, preferring its original file when available.
+/// Prefer the original file to the clipboard’s image representation.
 @MainActor
 enum MediaClipboard {
     private static var fileOptions: [NSPasteboard.ReadingOptionKey: Any] {
@@ -706,7 +687,7 @@ enum MediaClipboard {
     }
 }
 
-/// The opened file, by identity: it can be renamed or trashed while open
+/// A bookmark lets the editor follow a file renamed or moved in Finder.
 struct SourceFile {
     private(set) var url: URL
     private let bookmark: Data
@@ -728,7 +709,7 @@ struct SourceFile {
     }
 }
 
-final class PastedMediaFile {
+class PastedMediaFile {
     let url: URL
     private let directory: URL
     
@@ -750,7 +731,7 @@ final class PastedMediaFile {
     deinit { try? FileManager.default.removeItem(at: directory) }
 }
 
-/// Add media Paste to the window's normal command handling.
+/// Give the active text field first chance to handle Paste.
 struct EditorPaste: NSViewRepresentable {
     let enabled: Bool
     let paste: () -> Void
@@ -768,7 +749,7 @@ struct EditorPaste: NSViewRepresentable {
     }
 }
 
-final class EditorPasteView: NSView {
+class EditorPasteView: NSView {
     let responder = MediaPasteResponder()
     private weak var attachedWindow: NSWindow?
     
@@ -781,7 +762,6 @@ final class EditorPasteView: NSView {
         attachedWindow = window
     }
     
-    /// Remove this editor's Paste handler when its view leaves the window.
     func detach() {
         var previous: NSResponder? = attachedWindow
         while let current = previous, let next = current.nextResponder {
@@ -796,8 +776,8 @@ final class EditorPasteView: NSView {
     }
 }
 
-/// Text fields handle Paste first. Media Paste is available only in an empty editor.
-final class MediaPasteResponder: NSResponder, NSUserInterfaceValidations {
+/// Only an empty editor accepts media from the clipboard.
+class MediaPasteResponder: NSResponder, NSUserInterfaceValidations {
     var enabled = false
     var onPaste: (() -> Void)?
     
@@ -811,13 +791,11 @@ final class MediaPasteResponder: NSResponder, NSUserInterfaceValidations {
     }
 }
 
-/// A color circle that opens the color panel: the canvas color in the toolbar, the fill color in the inspector.
-final class ColorCircleWell: NSView {
+class ColorCircleWell: NSView {
     
     var color = CropAppearance.canvas {
         didSet { if color != oldValue { needsDisplay = true } }
     }
-    /// A ring when it is the chosen option
     var selected = false {
         didSet { if selected != oldValue { needsDisplay = true } }
     }
@@ -861,7 +839,6 @@ final class ColorCircleWell: NSView {
     
 }
 
-/// The zoom slider, plus and minus buttons, percentage, and Fit button.
 struct ZoomControls: View {
     @Binding var zoom: Double
     @Binding var fit: Bool
@@ -872,7 +849,7 @@ struct ZoomControls: View {
     
     var body: some View {
         HStack(spacing: 6) {
-            /// Make the whole button clickable, including the space around the icon.
+            /// Include the space around the icon in the hit area.
             Button("Zoom Out", systemImage: "minus") {
                 step(false)
             }
@@ -880,7 +857,6 @@ struct ZoomControls: View {
             .frame(width: 28, height: 28)
             .contentShape(Rectangle())
             .buttonStyle(.plain)
-            /// Repeat zoom steps while the mouse button is held.
             .buttonRepeatBehavior(.enabled)
             .disabled(zoom <= CropZoomStops.minimum)
             .help("Zoom out (⌘−)")
@@ -908,7 +884,6 @@ struct ZoomControls: View {
             .disabled(zoom >= CropZoomStops.maximum)
             .help("Zoom in (⌘+)")
             
-            /// Show the zoom percentage with no digit grouping.
             Button(action: actualSize) {
                 Text(verbatim: "\(Int((zoom * 100).rounded()))%")
             }
@@ -929,7 +904,7 @@ struct ZoomControls: View {
     }
 }
 
-/// Connect the editor's actions to its native window toolbar.
+/// Each window routes toolbar commands to its own editor.
 struct EditorToolbar: NSViewRepresentable {
     @Binding var zoom: Double
     @Binding var fit: Bool
@@ -959,8 +934,7 @@ struct EditorToolbar: NSViewRepresentable {
     }
 }
 
-/// Own the toolbar for this editor window.
-final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
+class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     private var actions: EditorToolbar
     private let editorToolbar = NSToolbar(identifier: "GoodFrame.EditorToolbar")
     private var items: [NSToolbarItem.Identifier: NSToolbarItem] = [:]
@@ -1010,14 +984,14 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         addButton(Self.previewID, title: "Preview", symbol: "eye", help: "Preview (⌘P)", action: #selector(togglePreview))
         addButton(Self.inspectorID, title: "Inspector", symbol: "sidebar.right", help: "Inspector (⌥⌘I)", action: #selector(toggleInspector))
         
-        /// One glass background for the complete zoom control.
+        /// Group the zoom controls under one glass background.
         let zoomItem = NSToolbarItemGroup(itemIdentifier: Self.zoomID)
         zoomItem.label = "Zoom"
         zoomItem.paletteLabel = "Zoom"
         zoomItem.autovalidates = false
         zoomItem.view = zoomView
         
-        /// The overflow menu contains actions, not the slider.
+        /// Only discrete actions belong in the overflow menu.
         for (title, selector) in [
             ("Zoom Out", #selector(zoomOut)), ("Zoom In", #selector(zoomIn)),
             ("Actual Size", #selector(actualSize)), ("Zoom to Fit", #selector(fitVideo))
@@ -1059,7 +1033,6 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
     func update(_ actions: EditorToolbar) {
         self.actions = actions
         let enabled = actions.loaded && !actions.busy
-        /// The dot in the close button
         window?.isDocumentEdited = actions.edited
         items[Self.openID]?.isEnabled = !actions.busy
         items[Self.undoID]?.isEnabled = actions.canUndo && !actions.busy
@@ -1092,7 +1065,7 @@ final class EditorToolbarView: NSView, NSToolbarDelegate, NSMenuItemValidation {
         items[identifier]
     }
     
-    /// Keep overflow commands in sync with the zoom limits.
+    /// Disable the same zoom steps in the overflow menu and toolbar.
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard actions.loaded && !actions.busy else { return false }
         if menuItem.action == #selector(zoomOut) { return actions.zoom > CropZoomStops.minimum }

@@ -12,7 +12,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// A saved edit: a package with the media, untouched, and edit.json beside it
+/// A .goodframe package keeps the original media and its edits in separate files.
 enum GoodFrameFile {
     static let type = UTType(exportedAs: "com.achrafkassioui.goodframe.file")
     static let fileExtension = "goodframe"
@@ -38,7 +38,6 @@ enum GoodFrameFile {
         url.pathExtension.lowercased() == fileExtension
     }
 
-    /// The media inside, and the edit to apply to it
     static func read(_ url: URL) throws -> (media: URL, edit: CropEdit) {
         let data = try Data(contentsOf: url.appending(path: editName))
         let contents = try JSONDecoder().decode(Contents.self, from: data)
@@ -47,7 +46,7 @@ enum GoodFrameFile {
         return (media, contents.edit)
     }
 
-    /// The media is copied once, as an APFS clone when it can be. Saving again rewrites only edit.json. Returns the media inside
+    /// Once the editor uses the packaged media, only edit.json needs updating.
     @discardableResult
     static func write(_ edit: CropEdit, media: URL, to url: URL) throws -> URL {
         let files = FileManager.default
@@ -58,19 +57,19 @@ enum GoodFrameFile {
             if files.fileExists(atPath: inside.path) { try files.removeItem(at: inside) }
             try files.copyItem(at: media, to: inside)
         }
-        /// Media left by an earlier save goes
+        /// Keep just the current media file and its edit.
         for item in try files.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) where ![name, editName].contains(item.lastPathComponent) {
             try files.removeItem(at: item)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        /// Written in place: a swapped file can leave numbered copies in iCloud Drive
+        /// Write in place to avoid numbered copies in iCloud Drive.
         try encoder.encode(Contents(media: name, edit: edit)).write(to: url.appending(path: editName))
         return inside
     }
 }
 
-/// In edit.json, a speed is a number and a skip is "skip"
+/// Store playback rates as numbers and skipped sections as "skip".
 extension SpeedChange.Pace: Codable {
     init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()

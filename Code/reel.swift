@@ -2,7 +2,7 @@
  
  # Reel
  
- Joins the sections to play into one video, so playback never jumps at cuts or loops.
+ The reel joins the edited sections so playback can cross cuts and loops without seeking.
  
  Written by Opus 5.5.
  
@@ -13,17 +13,15 @@
  */
 @preconcurrency import AVFoundation
 
-/// The played sections at their speeds, repeated for looping.
 struct PlaybackReel {
-    /// Loaded once when the video opens
     struct Tracks {
-        /// Tracks don't keep their file open
+        /// Keep the asset alive for as long as we use its tracks.
         private let asset: AVAsset
         let video: AVAssetTrack
         let transform: CGAffineTransform
         let end: CMTime
         let audio: [(track: AVAssetTrack, range: CMTimeRange)]
-        /// Counts disabled tracks too, as the export copies them
+        /// Export includes disabled tracks even though playback ignores them.
         let hasAudio: Bool
         
         init(asset: AVAsset, video: AVAssetTrack) async throws {
@@ -41,7 +39,7 @@ struct PlaybackReel {
         }
     }
     
-    /// A played section, in the source and in one pass of the reel
+    /// Each piece maps source frames to their time range in one pass.
     private struct Piece {
         let source: CMTimeRange
         let output: CMTimeRange
@@ -49,13 +47,13 @@ struct PlaybackReel {
     }
     
     let asset: AVAsset
-    /// One pass
+    /// Duration of one pass, excluding repeats.
     let length: CMTime
     let passes: Int
     private let pieces: [Piece]
     private let times: VideoFrameIndex
     
-    /// Nil when everything is skipped
+    /// There is no reel when every section is skipped.
     init?(tracks: Tracks, frames: VideoFrameIndex, speeds: [SpeedChange], removesAudio: Bool) throws {
         guard let first = frames.times.first else { return nil }
         var pieces: [Piece] = []
@@ -78,7 +76,7 @@ struct PlaybackReel {
             for audio in tracks.audio { try Self.add(audio.track, range: audio.range, pieces: pieces, to: pass) }
         }
         
-        /// Half an hour of loops, then one seek back to the start
+        /// Queue repeated passes so looping rarely needs a seek.
         let passes = min(1000, max(1, Int((1800 / length.seconds).rounded(.up))))
         let whole = AVMutableComposition()
         for track in pass.tracks {
@@ -95,7 +93,7 @@ struct PlaybackReel {
         self.passes = passes
     }
     
-    /// Sound can be shorter than the picture, so each piece takes only what exists.
+    /// Use only the audio that overlaps this piece. It can end before the picture.
     private static func add(_ track: AVAssetTrack, range: CMTimeRange, pieces: [Piece], to pass: AVMutableComposition) throws {
         guard let added = pass.addMutableTrack(withMediaType: track.mediaType, preferredTrackID: kCMPersistentTrackID_Invalid) else { return }
         for piece in pieces {
@@ -111,14 +109,14 @@ struct PlaybackReel {
         }
     }
     
-    /// Where a played frame starts, in the first pass
+    /// Map a source frame to its start time in the first pass.
     func time(ofFrame frame: Int) -> CMTime? {
         guard let piece = pieces.first(where: { $0.frames.contains(frame) }) else { return nil }
         let offset = CMTimeMaximum(.zero, CMTimeSubtract(times.times[frame], piece.source.start))
         return CMTimeAdd(piece.output.start, CMTimeMultiplyByFloat64(offset, multiplier: piece.output.duration.seconds / piece.source.duration.seconds))
     }
     
-    /// The source frame shown at a reel time. Always a played frame.
+    /// Map playback time back to a source frame, accounting for skips and repeats.
     func frame(at time: CMTime) -> Int {
         let inPass = CMTimeSubtract(time, CMTimeMultiply(length, multiplier: Int32(pass(at: time))))
         let piece = pieces.last { CMTimeCompare($0.output.start, CMTimeAdd(inPass, Self.tolerance)) <= 0 } ?? pieces[0]
@@ -132,6 +130,6 @@ struct PlaybackReel {
     
     func end(ofPass pass: Int) -> CMTime { CMTimeMultiply(length, multiplier: Int32(pass + 1)) }
     
-    /// The player rounds times down
+    /// Allow for rounding at frame and loop boundaries.
     static let tolerance = CMTime(value: 1, timescale: 1_000_000)
 }

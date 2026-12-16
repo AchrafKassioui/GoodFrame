@@ -11,11 +11,10 @@
  */
 import Foundation
 
-/// Crop inside the original, or add space around it.
 struct CropMargins: Equatable, Codable {
-    /// Limit export dimensions before allocating image or video buffers.
+    /// Cap the size of the buffers needed for export.
     static let maximumDimension = 16_384
-    /// Positive field values add space. Crop calculations use inward margins.
+    /// Positive adjustments add space. Positive margins crop inward.
     static func inset(for adjustment: Int) -> Int {
         -min(max(adjustment, -maximumDimension), maximumDimension)
     }
@@ -46,7 +45,7 @@ struct CropMargins: Equatable, Codable {
         }
     }
     
-    /// Start with the full image. Video dimensions must be multiples of two.
+    /// Start with the largest full-frame crop the format allows.
     static func fullImage(_ size: CGSize, multiple: Int = 2) -> CropMargins {
         CropMargins(right: Int(size.width) % multiple, bottom: Int(size.height) % multiple)
     }
@@ -55,7 +54,6 @@ struct CropMargins: Equatable, Codable {
         CGRect(x: left, y: top, width: max(0, Int(size.width) - left - right), height: max(0, Int(size.height) - top - bottom))
     }
     
-    /// Negative margins add space. Keep the output within the supported pixel dimensions.
     mutating func set(_ edge: Edge, to requested: Int, in size: CGSize, multiple: Int = 2) {
         let horizontal = edge == .left || edge == .right
         let opposite: Edge =
@@ -75,7 +73,7 @@ struct CropMargins: Equatable, Codable {
         self[edge] = margin
     }
     
-    /// Resize around the crop center, including space outside the original image or video.
+    /// Keep the center fixed even when the crop extends beyond the image.
     func resized(width: Int, height: Int, in size: CGSize, multiple: Int = 2, center: CGPoint? = nil) -> CropMargins {
         let maximumWidth = Self.maximumDimension / multiple * multiple
         let maximumHeight = Self.maximumDimension / multiple * multiple
@@ -90,7 +88,7 @@ struct CropMargins: Equatable, Codable {
             bottom: Int(size.height) - top - retainedHeight)
     }
     
-    /// Keep the starting crop ratio while dragging a corner. The opposite corner stays in place.
+    /// Anchor the opposite corner while preserving the starting aspect ratio.
     func resizedKeepingRatio(horizontal: CGFloat, vertical: CGFloat, edges: [Edge], in size: CGSize, multiple: Int) -> CropMargins {
         let rectangle = rectangle(in: size)
         guard rectangle.width > 0, rectangle.height > 0 else { return self }
@@ -110,7 +108,7 @@ struct CropMargins: Equatable, Codable {
         guard maximumScale >= minimumScale else { return self }
         let scale = min(maximumScale, max(minimumScale, requestedScale))
         
-        /// Round to whole pixels for images and even pixels for videos.
+        /// Snap to whole pixels for images and even dimensions for video.
         let width = min(Int(availableWidth) / multiple * multiple, max(multiple, Int((rectangle.width * scale / pixelStep).rounded()) * multiple))
         let height = min(Int(availableHeight) / multiple * multiple, max(multiple, Int((rectangle.height * scale / pixelStep).rounded()) * multiple))
         let left = Int(anchorX) - (movesLeft ? width : 0)
@@ -118,7 +116,6 @@ struct CropMargins: Equatable, Codable {
         return CropMargins(left: left, top: top, right: Int(size.width) - left - width, bottom: Int(size.height) - top - height)
     }
     
-    /// Move the framing rectangle without changing its size.
     func translated(horizontal: Int, vertical: Int) -> CropMargins {
         return CropMargins(left: left + horizontal, top: top + vertical, right: right - horizontal, bottom: bottom - vertical)
     }

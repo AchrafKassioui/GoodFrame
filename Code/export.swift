@@ -6,7 +6,7 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 11 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
@@ -15,7 +15,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// File information shown in the export window.
 struct ExportSummary {
     let codec: String
     let bitrate: Double
@@ -26,7 +25,6 @@ struct ExportSummary {
     var imageFormat: String? = nil
 }
 
-/// Show image file information, or video encoding information.
 struct ExportInformation: View {
     let summary: ExportSummary
     
@@ -48,8 +46,8 @@ struct ExportInformation: View {
     }
 }
 
-/// The export window and its Save and Discard behavior.
-final class ExportDocument: NSDocument {
+/// An export stays temporary until the user saves it.
+class ExportDocument: NSDocument {
     
     private let temporaryExportURL: URL
     private let temporaryDirectory: URL
@@ -61,7 +59,7 @@ final class ExportDocument: NSDocument {
     private var endObserver: NSObjectProtocol?
     
     init(exportURL: URL, title: String, summary: ExportSummary, contentType: UTType = .quickTimeMovie, parentWindow: NSWindow? = nil) throws {
-        /// Give the dragged file the same name as the export window.
+        /// Give the file its final name before the user can drag it out.
         let directory = exportURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
         let namedExport = directory.appendingPathComponent(title).appendingPathExtension(exportURL.pathExtension)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -88,7 +86,6 @@ final class ExportDocument: NSDocument {
     
     override var autosavingFileType: String? { nil }
     
-    /// Images get a still preview. Videos use the standard playback controls.
     override func makeWindowControllers() {
         if contentType.conforms(to: .image), let source = try? ImageSource.load(temporaryExportURL) {
             let image = NSImage(cgImage: source.image, size: .zero)
@@ -128,7 +125,6 @@ final class ExportDocument: NSDocument {
         addExportWindow(content: playerView)
     }
     
-    /// Images and videos use the same export window and file icon.
     private func addExportWindow(content: NSView) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
@@ -141,16 +137,16 @@ final class ExportDocument: NSDocument {
         positionExportWindow(window)
     }
     
-    /// The file represented by the title-bar icon, before or after saving.
+    /// The title bar represents the temporary file until Save gives it a destination.
     var exportFileURL: URL { fileURL ?? temporaryExportURL }
     
-    /// Copy the full image, including its original PNG or JPEG data.
+    /// Offer the original encoded image to apps that can use it.
     @objc func copy(_ sender: Any?) {
         guard contentType.conforms(to: .image),
               let data = try? Data(contentsOf: temporaryExportURL) else { return }
         let item = NSPasteboardItem()
         item.setData(data, forType: NSPasteboard.PasteboardType(contentType.identifier))
-        /// TIFF lets apps that do not read PNG or JPEG from the clipboard paste the image too.
+        /// Some apps only accept TIFF from the clipboard.
         if let tiff = NSImage(data: data)?.tiffRepresentation {
             item.setData(tiff, forType: .tiff)
         }
@@ -163,7 +159,6 @@ final class ExportDocument: NSDocument {
         return super.validateUserInterfaceItem(item)
     }
     
-    /// Center the export window over the exporting window and keep it on screen.
     private func positionExportWindow(_ window: NSWindow) {
         guard let screen = parentWindow?.screen ?? NSScreen.main else { return }
         let visibleFrame = screen.visibleFrame
@@ -176,13 +171,11 @@ final class ExportDocument: NSDocument {
         window.setFrame(exportWindowFrame, display: false)
     }
     
-    /// Turn looping on or off in the player menu.
     @objc private func toggleLoop(_ sender: NSMenuItem) {
         loopEnabled.toggle()
         sender.state = loopEnabled ? .on : .off
     }
     
-    /// Save with the extension that matches the exported format.
     override func prepareSavePanel(_ savePanel: NSSavePanel) -> Bool {
         savePanel.allowedContentTypes = [contentType]
         let fileExtension = contentType == .jpeg ? "jpg" : (contentType.preferredFilenameExtension ?? "mov")
@@ -191,12 +184,11 @@ final class ExportDocument: NSDocument {
         return true
     }
     
-    /// Save a copy of the export.
     override func write(to url: URL, ofType typeName: String) throws {
         try FileManager.default.copyItem(at: temporaryExportURL, to: url)
     }
     
-    /// Close the export window and delete its temporary export after saving or discarding it.
+    /// Discard the temporary copy when the preview closes.
     override func close() {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
@@ -214,14 +206,13 @@ final class ExportDocument: NSDocument {
     
 }
 
-/// Keep the export window's file icon in sync with Save and allow dragging the export.
-final class ExportWindowController: NSWindowController, NSWindowDelegate, NSDraggingSource {
+class ExportWindowController: NSWindowController, NSWindowDelegate, NSDraggingSource {
     override func synchronizeWindowTitleWithDocumentName() {
         super.synchronizeWindowTitleWithDocumentName()
         window?.representedURL = (document as? ExportDocument)?.exportFileURL
     }
     
-    /// Drag a copy of the file while keeping the export window available.
+    /// Drag out a copy so the preview can stay open.
     func window(_ window: NSWindow, shouldDragDocumentWith event: NSEvent, from dragImageLocation: NSPoint, with pasteboard: NSPasteboard) -> Bool {
         guard let url = (document as? ExportDocument)?.exportFileURL,
               let content = window.contentView else { return false }
@@ -238,8 +229,8 @@ final class ExportWindowController: NSWindowController, NSWindowDelegate, NSDrag
     }
 }
 
-/// Store temporary exports and clean up files left by a previous app crash.
-final class ExportTemporaryStorage {
+/// A session lock protects exports still open in another instance of the app.
+class ExportTemporaryStorage {
     
     static let shared = ExportTemporaryStorage()
     let directory: URL

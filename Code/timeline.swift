@@ -42,7 +42,6 @@ struct PlaybackTimeline: NSViewRepresentable {
         slider.updateTimeBubble()
     }
     
-    /// Fits the handles' click areas
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FrameTimelineView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 160, height: nsView.slider.intrinsicContentSize.height / 2 + FrameTimelineSlider.handleReach)
     }
@@ -52,15 +51,13 @@ struct PlaybackTimeline: NSViewRepresentable {
     }
 }
 
-/// Holds the slider at its natural height, at the top, with room below for the keyframe handles.
-/// Left clicks on the track or thumb scrub, and on a handle grab the keyframe. Right-clicks anywhere open the speed menu.
-final class FrameTimelineView: NSView {
+/// The slider handles scrubbing and keyframe drags. The space below it holds the handles.
+class FrameTimelineView: NSView {
     let slider = FrameTimelineSlider()
     private let keyframes = FrameTimelineKeyframes()
     
     override init(frame: NSRect) {
         super.init(frame: frame)
-        /// Clipped, so a narrower timeline leaves no old track behind
         slider.clipsToBounds = true
         addSubview(slider)
         keyframes.slider = slider
@@ -77,7 +74,7 @@ final class FrameTimelineView: NSView {
         keyframes.frame = bounds
     }
     
-    /// The keyboard comes here while a keyframe is selected. The selection shows it, so there's no focus ring.
+    /// A selected keyframe takes keyboard focus and provides its own highlight.
     override var acceptsFirstResponder: Bool { slider.selectedKeyframe != nil }
     override var focusRingType: NSFocusRingType {
         get { .none }
@@ -88,13 +85,11 @@ final class FrameTimelineView: NSView {
         if !slider.handleKeyframeKey(event) { super.keyDown(with: event) }
     }
     
-    /// Clicking elsewhere in the window deselects.
     override func resignFirstResponder() -> Bool {
         slider.keyboardLeft()
         return super.resignFirstResponder()
     }
     
-    /// Hovering the space below the track previews a new keyframe.
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
@@ -118,15 +113,14 @@ final class FrameTimelineView: NSView {
         }
     }
     
-    /// The slider takes every click and sorts them
+    /// Route clicks through the slider so it can distinguish handles from the track.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard !isHidden, frame.contains(point) else { return nil }
         return slider
     }
 }
 
-/// Keyframe bars above the slider
-final class FrameTimelineKeyframes: NSView {
+class FrameTimelineKeyframes: NSView {
     weak var slider: FrameTimelineSlider?
     
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -143,36 +137,34 @@ final class FrameTimelineKeyframes: NSView {
     }
 }
 
-final class FrameTimelineCell: NSSliderCell {
+class FrameTimelineCell: NSSliderCell {
     override func drawBar(inside rect: NSRect, flipped: Bool) {
         guard let slider = controlView as? FrameTimelineSlider else { return super.drawBar(inside: rect, flipped: flipped) }
         slider.drawTrack(centeredAt: rect.midY)
     }
 }
 
-/// Native thumb and keys, with instant seeking
-final class FrameTimelineSlider: NSSlider {
+/// Keep native thumb dragging and keyboard control while seeking by frame.
+class FrameTimelineSlider: NSSlider {
     weak var playback: PlaybackState?
     weak var history: EditHistory?
-    /// The model's keyframes. Cursor areas follow them.
     var speeds: [SpeedChange] = [] {
         didSet { if speeds != oldValue { keyframesChanged() } }
     }
     weak var keyframeLayer: NSView?
-    fileprivate(set) var selectedKeyframe: Int? {
+    var selectedKeyframe: Int? {
         didSet { if selectedKeyframe != oldValue { redraw() } }
     }
-    /// The view's height comes from this
     static let trackHeight: CGFloat = 12
     static let handleGap: CGFloat = 4
     static let handleRadius: CGFloat = 4.5
     static let handleHitMargin: CGFloat = 3
-    /// From the track's center to the bottom of a handle's click area.
+    /// Include the handle’s hit area when sizing the timeline.
     static let handleReach = trackHeight / 2 + handleGap + handleRadius * 2 + handleHitMargin
     private var trackHeight: CGFloat { Self.trackHeight }
     private var scrubbing = false
     private var hovering = false
-    /// Like the thumb: the model changes on release
+    /// Preview the drag locally until the mouse is released.
     private var drag: (index: Int, frame: Int)? {
         didSet { redraw() }
     }
@@ -197,7 +189,7 @@ final class FrameTimelineSlider: NSSlider {
         numberOfTickMarks = 0
         timeLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         timeLabel.alignment = .center
-        /// The time bubble never takes focus from the slider or playback controls.
+        /// The time bubble must leave keyboard focus with the controls.
         timeBubble.isReleasedWhenClosed = false
         timeBubble.isOpaque = false
         timeBubble.backgroundColor = .clear
@@ -224,7 +216,6 @@ final class FrameTimelineSlider: NSSlider {
         set { }
     }
     
-    /// The thumb never shows focus
     func select(_ index: Int?) {
         selectedKeyframe = index
         history?.selectedSpeedChange = index
@@ -236,13 +227,12 @@ final class FrameTimelineSlider: NSSlider {
         }
     }
     
-    /// Clears the selection when the timeline view loses the keyboard.
     func keyboardLeft() {
         selectedKeyframe = nil
         history?.selectedSpeedChange = nil
     }
     
-    /// Faded keyframe where a click adds one
+    /// Preview where a click would add a keyframe.
     var phantomFrame: Int? {
         didSet {
             guard phantomFrame != oldValue else { return }
@@ -251,7 +241,6 @@ final class FrameTimelineSlider: NSSlider {
         }
     }
     
-    /// The space below the track, outside the thumb.
     private func isInLane(_ point: NSPoint) -> Bool {
         guard let sliderCell = cell as? NSSliderCell, !sliderCell.knobRect(flipped: isFlipped).contains(point) else { return false }
         return (point.y - trackMidY) * (isFlipped ? 1 : -1) > trackHeight / 2
@@ -303,7 +292,7 @@ final class FrameTimelineSlider: NSSlider {
             dragKeyframe(index, from: event)
             return
         }
-        /// Adding a keyframe drags it right away. Both are one undo step.
+        /// Adding and positioning a keyframe share one undo step.
         if isInLane(point) {
             guard let frame = newKeyframeFrame(at: point), let history else { return }
             history.begin()
@@ -319,7 +308,7 @@ final class FrameTimelineSlider: NSSlider {
         scrubbing = true
         playback?.setScrubbing(true)
         
-        /// Jump to a clicked frame before AppKit starts dragging the thumb.
+        /// Seek to the clicked frame before AppKit starts tracking the thumb.
         if !sliderCell.knobRect(flipped: isFlipped).contains(point) {
             let travel = bounds.insetBy(dx: sliderCell.knobThickness / 2, dy: 0)
             let fraction = min(1, max(0, (point.x - travel.minX) / max(1, travel.width)))
@@ -328,7 +317,6 @@ final class FrameTimelineSlider: NSSlider {
             displayIfNeeded()
         }
         
-        /// AppKit tracks the thumb until the mouse button is released.
         super.mouseDown(with: event)
         guard scrubbing else { return }
         scrubbing = false
@@ -337,7 +325,7 @@ final class FrameTimelineSlider: NSSlider {
         updateTimeBubble()
     }
     
-    /// Let AppKit move the thumb during a drag. Playback uses whole frames.
+    /// Let AppKit drive the thumb during a scrub.
     func updatePosition() {
         guard !scrubbing, let playback else { return }
         if doubleValue != playback.framePosition { doubleValue = playback.framePosition }
@@ -350,7 +338,7 @@ final class FrameTimelineSlider: NSSlider {
         updateTimeBubble()
     }
     
-    /// Position the time bubble at the selected frame before the slider redraws.
+    /// Position the bubble from the current value before AppKit redraws the thumb.
     private var thumbRect: NSRect {
         guard let sliderCell = cell as? NSSliderCell else { return .zero }
         var knob = sliderCell.knobRect(flipped: isFlipped)
@@ -360,7 +348,7 @@ final class FrameTimelineSlider: NSSlider {
         return knob
     }
     
-    /// One time: dragged keyframe, hover, then thumb
+    /// Show the time of the dragged keyframe, the hover preview, or the playhead, in that order.
     private var bubbleSubject: (seconds: Double, anchor: NSRect)? {
         guard isEnabled, let playback else { return nil }
         let keyframe = drag?.frame ?? phantomFrame
@@ -400,7 +388,7 @@ final class FrameTimelineSlider: NSSlider {
     
     // MARK: Speed Track
     
-    /// Where a frame sits on the track, matching the thumb's travel.
+    /// Map frames to the distance the thumb can actually travel.
     private func x(forValue value: Double) -> CGFloat {
         let knob = (cell as? NSSliderCell)?.knobThickness ?? 20
         let travel = bounds.insetBy(dx: knob / 2, dy: 0)
@@ -413,7 +401,7 @@ final class FrameTimelineSlider: NSSlider {
         return Int((min(1, max(0, (x - travel.minX) / max(1, travel.width))) * maxValue).rounded())
     }
     
-    /// One step from blue toward red per speed. Skipped is gray
+    /// Faster sections shift from blue toward red. Gray marks a skip.
     static func color(for pace: SpeedChange.Pace) -> NSColor {
         guard case .speed(let speed) = pace else { return .systemGray }
         let steps = SpeedChange.steps
@@ -424,10 +412,8 @@ final class FrameTimelineSlider: NSSlider {
     }
     
     func drawTrack(centeredAt midY: CGFloat) {
-        /// Spans the thumb's travel
         let start = x(forValue: 0)
         let track = NSRect(x: start, y: midY - trackHeight / 2, width: x(forValue: maxValue) - start, height: trackHeight)
-        /// The video plays at 1× until the first keyframe.
         let shown = shownSpeeds
         let starts: [SpeedChange] = shown.first?.frame == 0 ? shown : [SpeedChange(frame: 0, pace: .speed(1))] + shown
         let edges = starts.indices.map { index in
@@ -460,7 +446,7 @@ final class FrameTimelineSlider: NSSlider {
             label.draw(at: NSPoint(x: center - size.width / 2, y: midY - size.height / 2))
         }
         
-        /// Before the thumb, so it stays on top
+        /// Draw the thumb above the keyframe bars.
         for bar in keyframeShapes() {
             Self.drawKeyframe(line: bar.line, handle: bar.handle, style: bar.style)
         }
@@ -479,7 +465,7 @@ final class FrameTimelineSlider: NSSlider {
         shape.fill()
     }
     
-    /// AppKit only redraws the thumb and its own thinner bar, which leaves old pieces of the track behind
+    /// The custom track is taller than the area AppKit redraws.
     override func setNeedsDisplay(_ invalidRect: NSRect) { super.setNeedsDisplay(bounds) }
     
     func redraw() {
@@ -494,7 +480,6 @@ final class FrameTimelineSlider: NSSlider {
     
     private var trackMidY: CGFloat { (cell as? NSSliderCell)?.barRect(flipped: isFlipped).midY ?? bounds.midY }
     
-    /// In slider coordinates
     func keyframeBars() -> [(line: NSRect, handle: NSRect, selected: Bool)] {
         shownSpeeds.enumerated().map { index, keyframe in
             let shape = keyframeShape(at: keyframe.frame)
@@ -502,7 +487,7 @@ final class FrameTimelineSlider: NSSlider {
         }
     }
     
-    /// The keyframes to draw, with the hover preview last.
+    /// Draw the hover preview over existing keyframes.
     func keyframeShapes() -> [(line: NSRect, handle: NSRect, style: KeyframeStyle)] {
         let bars = keyframeBars().map { ($0.line, $0.handle, $0.selected ? KeyframeStyle.selected : .normal) }
         guard let phantomFrame else { return bars }
@@ -521,14 +506,13 @@ final class FrameTimelineSlider: NSSlider {
         return (line, handle)
     }
     
-    /// The thumb, the track, and the keyframe handles take left clicks. The space around them only opens the menu.
+    /// Reserve the empty space around the controls for the context menu.
     func accepts(_ point: NSPoint) -> Bool {
         guard point.x >= bounds.minX && point.x <= bounds.maxX else { return false }
         if let sliderCell = cell as? NSSliderCell, sliderCell.knobRect(flipped: isFlipped).contains(point) { return true }
         return abs(point.y - trackMidY) <= trackHeight / 2 || keyframe(at: point) != nil
     }
     
-    /// The track and thumb always scrub
     private func keyframe(at point: NSPoint) -> Int? {
         guard let sliderCell = cell as? NSSliderCell, !sliderCell.knobRect(flipped: isFlipped).contains(point) else { return nil }
         guard abs(point.y - trackMidY) > trackHeight / 2 else { return nil }
@@ -538,10 +522,10 @@ final class FrameTimelineSlider: NSSlider {
             .min { abs(bars[$0].handle.midX - point.x) < abs(bars[$1].handle.midX - point.x) }
     }
     
-    /// A click that moves less than this only selects
+    /// Small movements count as a click so selection cannot nudge a keyframe.
     static let dragThreshold: CGFloat = 3
     
-    /// One drag, one undo step. Option moves ten times slower
+    /// Hold Option for ten times finer control.
     private func dragKeyframe(_ index: Int, from event: NSEvent) {
         guard speeds.indices.contains(index), let frameCount = playback?.frameCount else { return }
         let follows = playback?.followsMovedKeyframe == true
@@ -560,7 +544,7 @@ final class FrameTimelineSlider: NSSlider {
             updateTimeBubble()
         }
         
-        /// Follow the mouse once it has moved past the threshold, from there. Only the timeline and the playhead change.
+        /// Measure from the point where the drag crosses the threshold.
         var position = Double(start)
         let pressX = convert(event.locationInWindow, from: nil).x
         var lastX: CGFloat?
@@ -581,12 +565,12 @@ final class FrameTimelineSlider: NSSlider {
             updateTimeBubble()
         }
         
-        /// On release, the model changes once. That is one undo step.
+        /// Commit once on release so Undo restores the starting frame.
         if let drag, drag.frame != start { moveKeyframe(index, to: drag.frame) }
         drag = nil
     }
     
-    /// Updates before SwiftUI passes the keyframes back
+    /// Keep the keyframe at its drop point until SwiftUI sends the new positions.
     private func moveKeyframe(_ index: Int, to frame: Int) {
         guard let history, let playback else { return }
         let moved = history.speeds.moving(index, to: frame, frameCount: playback.frameCount)
@@ -600,21 +584,19 @@ final class FrameTimelineSlider: NSSlider {
         if playback?.followsMovedKeyframe == true { showFrame(speeds[index].frame) }
     }
     
-    /// Put the playhead and thumb on a frame, so the canvas shows it.
     private func showFrame(_ frame: Int) {
         guard let playback else { return }
         playback.framePosition = Double(frame)
         updatePosition()
     }
     
-    /// The section joins the one before it.
+    /// Removing a keyframe extends the preceding section.
     private func removeKeyframe(_ index: Int) {
         guard let history, history.speeds.indices.contains(index) else { return }
         history.speeds.remove(at: index)
         select(nil)
     }
     
-    /// False for other keys
     func handleKeyframeKey(_ event: NSEvent) -> Bool {
         guard let index = selectedKeyframe, speeds.indices.contains(index) else { return false }
         switch event.keyCode {
@@ -627,7 +609,6 @@ final class FrameTimelineSlider: NSSlider {
         return true
     }
     
-    /// Right-click sets the speed of the clicked section or skips it, and adds or removes a keyframe.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard isEnabled, history != nil else { return nil }
         let point = convert(event.locationInWindow, from: nil)
@@ -677,7 +658,6 @@ final class FrameTimelineSlider: NSSlider {
         history.speeds = history.speeds.settingPace(pace, forSectionAt: frame)
     }
     
-    /// Stop scrubbing and hide the time when leaving the window or closing the video.
     func cancelInteraction() {
         hovering = false
         if scrubbing {

@@ -14,9 +14,8 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Export progress, file size, and status message.
 @MainActor @Observable
-final class CropExportState {
+class CropExportState {
     
     var indeterminate = false
     var progress: Double?
@@ -26,7 +25,6 @@ final class CropExportState {
     
 }
 
-/// The inspector with video information, crop fields, encoding options, and metadata.
 struct InspectorView: View {
     @Bindable var history: EditHistory
     let imageSource: ImageSource?
@@ -56,7 +54,6 @@ struct InspectorView: View {
         return history.container == .mp4 ? .mp4 : .mov
     }
     
-    /// Arrange the inspector controls in sections.
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -83,7 +80,6 @@ struct InspectorView: View {
                             duration: duration, bytes: sourceBytes, loaded: loaded, isHDR: sourceIsHDR, camera: sourceMetadata.camera)
                     }
                     CropInspectorSection("Crop") {
-                        /// Margins are edited around the canvas
                         HStack(spacing: 6) {
                             Text("Size")
                             Spacer()
@@ -128,7 +124,6 @@ struct InspectorView: View {
         }
     }
     
-    /// A crop width or height field.
     private func dimensionField(_ title: String, horizontal: Bool) -> some View {
         let value = Binding<Int>(
             get: { horizontal ? outputWidth : outputHeight },
@@ -146,7 +141,6 @@ struct InspectorView: View {
     
 }
 
-/// Information about the opened video.
 struct CropOriginalSection: View {
     let size: CGSize
     let bitrate: Double
@@ -173,7 +167,6 @@ struct CropOriginalSection: View {
     }
 }
 
-/// A row with a label on the left and a value on the right.
 struct CropOriginalRow: View {
     let title: LocalizedStringKey
     let value: String
@@ -196,7 +189,6 @@ struct CropOriginalRow: View {
     }
 }
 
-/// A section title and its controls.
 struct CropInspectorSection<Content: View>: View {
     let title: LocalizedStringKey
     @ViewBuilder let content: Content
@@ -216,7 +208,6 @@ struct CropInspectorSection<Content: View>: View {
     }
 }
 
-/// Choose a video export or a single-frame image export.
 struct CropEncodingSection: View {
     @Bindable var history: EditHistory
     let originalBitrate: Double
@@ -283,7 +274,7 @@ struct CropEncodingSection: View {
     }
 }
 
-/// Output size. Keeps the crop's proportions
+/// Derive the output height from the crop’s aspect ratio.
 struct OutputSizeRow: View {
     let history: EditHistory
     let cropSize: CGSize
@@ -317,7 +308,6 @@ struct OutputSizeRow: View {
     }
 }
 
-/// The speed of the selected keyframe's section, or of the section under the playhead. Keyframes are edited on the timeline.
 struct SpeedInspectorSection: View {
     @Bindable var history: EditHistory
     let playback: PlaybackState
@@ -328,7 +318,7 @@ struct SpeedInspectorSection: View {
     private var outputSeconds: Double {
         speeds.sections(times: playback.frames.times, duration: CMTime(seconds: duration, preferredTimescale: 600)).outputSeconds
     }
-    /// Frames from 1
+    /// Show frame numbers starting at one.
     private var section: (first: Int, last: Int) {
         (target.first + 1, max(target.first + 1, target.next ?? playback.frameCount))
     }
@@ -337,7 +327,6 @@ struct SpeedInspectorSection: View {
         return "\(duration.formatted(CropFormatting.seconds)) → \(outputSeconds.formatted(CropFormatting.seconds)) s"
     }
     
-    /// Keeps its height with or without changes
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center) {
@@ -351,7 +340,7 @@ struct SpeedInspectorSection: View {
                     .help("Duration before and after")
                 CropResetButton("Remove all speed changes", applies: !speeds.isEmpty) { history.speeds = [] }
             }
-            /// The menu changes the selected keyframe's section, or the one under the playhead. The label says which.
+            /// A selected keyframe takes priority over the playhead.
             HStack(spacing: 8) {
                 Text("Frames \(section.first)–\(section.last)")
                     .foregroundStyle(.secondary)
@@ -373,7 +362,6 @@ struct SpeedInspectorSection: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
     
-    /// Shared by the inspector and the Speed menu
     @ViewBuilder static var paceOptions: some View {
         ForEach(SpeedChange.steps, id: \.self) { Text(label(.speed($0))).tag(SpeedChange.Pace.speed($0)) }
         Divider()
@@ -388,7 +376,7 @@ struct SpeedInspectorSection: View {
     }
 }
 
-/// H.264 is disabled for HDR. PNG and JPEG export the current frame.
+/// HDR requires HEVC for video. Image formats export a single frame.
 struct CropFormatPicker: NSViewRepresentable {
     @Binding var selection: ExportFormat
     let isHDR: Bool
@@ -415,7 +403,7 @@ struct CropFormatPicker: NSViewRepresentable {
         control.setToolTip(String(localized: "Current frame as JPEG"), forSegment: 3)
     }
     
-    final class Coordinator: NSObject {
+    class Coordinator: NSObject {
         var parent: CropFormatPicker
         
         init(_ parent: CropFormatPicker) { self.parent = parent }
@@ -429,10 +417,8 @@ struct CropFormatPicker: NSViewRepresentable {
     }
 }
 
-/// A reset icon button.
 struct CropResetButton: View {
     let title: LocalizedStringKey
-    /// False when the value is already the default: the icon dims.
     let applies: Bool
     let action: () -> Void
     
@@ -453,7 +439,6 @@ struct CropResetButton: View {
     }
 }
 
-/// The export button, progress bar, status message, Cancel button, and help button.
 struct CropExportFooter: View {
     let state: CropExportState
     let canExport: Bool
@@ -484,7 +469,7 @@ struct CropExportFooter: View {
                 .allowsHitTesting(state.progress == nil)
                 .accessibilityHidden(state.progress != nil)
                 if let progress = state.progress {
-                    /// Show progress and file size in the space occupied by the export button.
+                    /// Keep the inspector layout stable during export.
                     VStack(spacing: 3) {
                         HStack {
                             Text(state.indeterminate ? "Exporting…" : (progress >= 0.99 ? "Finalizing…" : "Exporting \(progress, format: .percent.precision(.fractionLength(0)).rounded(rule: .down))"))
@@ -552,9 +537,7 @@ struct CropExportFooter: View {
     }
 }
 
-/// Glass styling for the welcome button, floating timeline, and crop fields.
 extension View {
-    /// Use a glass welcome button when macOS supports it.
     @ViewBuilder
     func welcomeButtonStyle() -> some View {
         if #available(macOS 26.0, *) {

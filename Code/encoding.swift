@@ -14,7 +14,6 @@ import AppKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-/// The codec and bitrate used for export.
 struct EncodingSettings: Sendable, Equatable, Codable {
     enum Codec: String, CaseIterable, Identifiable, Sendable, Codable {
         case h264 = "H.264"
@@ -28,7 +27,7 @@ struct EncodingSettings: Sendable, Equatable, Codable {
     var megabitsPerSecond = 2.5
     var container = VideoContainer.preferred
     
-    /// The menu and slider use the same bitrate limits for the opened video.
+    /// Keep the slider and menu within the same bitrate range.
     static func bitrateRange(for sourceMbps: Double) -> ClosedRange<Double> {
         min(0.5, max(0.01, sourceMbps))...max(40, ceil(sourceMbps))
     }
@@ -36,7 +35,7 @@ struct EncodingSettings: Sendable, Equatable, Codable {
     var isValid: Bool { megabitsPerSecond.isFinite && (0.01...10000).contains(megabitsPerSecond) }
 }
 
-/// The exported file. MOV keeps Apple metadata such as Retina sizing. MP4 plays everywhere on the web.
+/// MOV can carry the display density used for Retina sizing.
 enum VideoContainer: String, CaseIterable, Identifiable, Sendable, Codable {
     case mp4 = "MP4"
     case mov = "MOV"
@@ -46,7 +45,6 @@ enum VideoContainer: String, CaseIterable, Identifiable, Sendable, Codable {
     var contentType: UTType { self == .mp4 ? .mpeg4Movie : .quickTimeMovie }
     var fileExtension: String { self == .mp4 ? "mp4" : "mov" }
     
-    /// The last container chosen, kept between exports.
     static var preferred: VideoContainer {
         get { UserDefaults.standard.string(forKey: "VideoContainer").flatMap(VideoContainer.init(rawValue:)) ?? .mp4 }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "VideoContainer") }
@@ -57,31 +55,28 @@ struct SpeedChange: Equatable, Sendable, Codable {
     var frame: Int
     var pace: Pace
     
-    /// A section plays at a speed, or is skipped in playback and export.
+    /// Playback and export use the same cuts and speeds.
     enum Pace: Hashable, Sendable {
         case speed(Double)
         case skip
     }
     
-    /// The speeds offered in the inspector.
     static let steps: [Double] = [1, 1.5, 2, 3, 4, 6, 8, 10]
-    /// Every choice in the speed menus: the speeds, then Skip.
     static let paces: [Pace] = steps.map { .speed($0) } + [.skip]
 }
 
-/// A part of the source video and the pace it is exported at.
+/// A section covers a range of source time at one pace.
 struct SpeedSection: Sendable {
     let range: CMTimeRange
     let pace: SpeedChange.Pace
 }
 
 extension Array where Element == SpeedChange {
-    /// The pace in effect at a frame. The video starts at 1×.
+    /// Before the first keyframe, playback runs at normal speed.
     func pace(at frame: Int) -> SpeedChange.Pace {
         last(where: { $0.frame <= frame })?.pace ?? .speed(1)
     }
     
-    /// Set the pace of the section that contains this frame.
     func settingPace(_ pace: SpeedChange.Pace, forSectionAt frame: Int) -> [SpeedChange] {
         var changes = self
         if let index = changes.lastIndex(where: { $0.frame <= frame }) {
@@ -92,7 +87,7 @@ extension Array where Element == SpeedChange {
         return changes
     }
     
-    /// Nil when the rest is skipped
+    /// Find the first playable frame at or after this one.
     func playedFrame(from frame: Int) -> Int? {
         if pace(at: frame) != .skip { return frame }
         return first(where: { $0.frame > frame && $0.pace != .skip })?.frame
@@ -106,7 +101,7 @@ extension Array where Element == SpeedChange {
         return changes
     }
     
-    /// Move a change to a frame, between its neighbors.
+    /// Keyframes can move up to their neighbors but cannot cross them.
     func moving(_ index: Int, to frame: Int, frameCount: Int) -> [SpeedChange] {
         guard indices.contains(index) else { return self }
         let lower = index > 0 ? self[index - 1].frame + 1 : 0
@@ -116,7 +111,7 @@ extension Array where Element == SpeedChange {
         return changes
     }
     
-    /// The source video cut into sections, one per pace, in time.
+    /// Use frame timestamps to turn keyframes into source time ranges.
     func sections(times: [CMTime], duration: CMTime) -> [SpeedSection] {
         var sections: [SpeedSection] = []
         var start = CMTime.zero
@@ -137,7 +132,6 @@ extension Array where Element == SpeedChange {
 }
 
 extension Array where Element == SpeedSection {
-    /// The exported length in seconds. Skipped sections add nothing.
     var outputSeconds: Double {
         reduce(0) { total, section in
             guard case .speed(let speed) = section.pace else { return total }
@@ -146,7 +140,6 @@ extension Array where Element == SpeedSection {
     }
 }
 
-/// The video’s color information, including whether it uses HDR.
 struct CropVideoColor: Sendable {
     let primaries: String?
     let transferFunction: String?
@@ -157,9 +150,8 @@ struct CropVideoColor: Sendable {
     }
 }
 
-/// Audio copied untouched unless speed or container needs re-encoding
 enum VideoExporter {
-    /// Read the video’s size and rotation so the crop matches what you see.
+    /// Apply the track rotation before interpreting the crop.
     static func geometry(for asset: AVAsset) async throws -> (track: AVAssetTrack, bounds: CGRect, transform: CGAffineTransform) {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw failure("This file has no readable video track.")
@@ -171,7 +163,6 @@ enum VideoExporter {
         return (track, CGRect(origin: .zero, size: bounds.size), normalizedTransform)
     }
     
-    /// Read the video’s color information and check for HDR.
     static func colorInfo(for track: AVAssetTrack) async throws -> CropVideoColor {
         let formats = try await track.load(.formatDescriptions)
         let colors = formats.map { format in
@@ -183,7 +174,6 @@ enum VideoExporter {
         return colors.first(where: \.isHDR) ?? colors.first ?? CropVideoColor(primaries: nil, transferFunction: nil, matrix: nil)
     }
     
-    /// Export the selected crop with the chosen codec and bitrate.
     static func export(
         source: URL, destination: URL, crop: CGRect, outputSize: CGSize, settings: EncodingSettings, speedSections: [SpeedSection] = [], fill: ImageBackground = ImageBackground(), metadata: [MetadataField: String] = [:], removesAudio: Bool = false, fileSize: @escaping @Sendable (Int64) -> Void = { _ in },
         progress: @escaping @Sendable (Double) -> Void = { _ in }
@@ -208,7 +198,7 @@ enum VideoExporter {
         }
         let duration = try await asset.load(.duration)
         
-        /// Speed changes and skips are built in a composition. Without them, read the file directly.
+        /// Only cuts and speed changes need a composition.
         var reading: AVAsset = asset
         var videoTrack = geometry.track
         var audioTracks = removesAudio ? [] : try await asset.loadTracks(withMediaType: .audio)
@@ -228,7 +218,7 @@ enum VideoExporter {
                 try added.insertTimeRange(range, of: track, at: range.start)
                 compositionAudio.append(added)
             }
-            /// Edit from the end, so the sections before keep their times.
+            /// Work backward so each remaining edit still uses its original timestamps.
             for section in speedSections.reversed() {
                 switch section.pace {
                 case .skip:
@@ -249,39 +239,35 @@ enum VideoExporter {
         let instruction = AVMutableVideoCompositionInstruction()
         instruction.timeRange = CMTimeRange(start: .zero, duration: outputDuration)
         let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
-        /// Crop, then scale the crop to the output size.
         let cropTransform = geometry.transform
             .concatenating(CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
             .concatenating(CGAffineTransform(scaleX: outputSize.width / crop.width, y: outputSize.height / crop.height))
         layer.setTransform(cropTransform, at: .zero)
         instruction.layerInstructions = [layer]
-        /// Fill the space around the video with the chosen export color.
         instruction.backgroundColor = NSColor(fill.color).cgColor
         
         let composition = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset)
         composition.instructions = [instruction]
         composition.renderSize = outputSize
-        /// Fixed frame rate: faster sections drop frames
+        /// A fixed output frame rate drops frames in faster sections.
         if speeding { composition.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
         if color.isHDR {
-            /// Keep the video in HDR.
+            /// Carry the source color information through the composition.
             composition.colorPrimaries = color.primaries ?? AVVideoColorPrimaries_ITU_R_2020
             composition.colorTransferFunction = color.transferFunction
             composition.colorYCbCrMatrix = color.matrix ?? AVVideoYCbCrMatrix_ITU_R_2020
         }
         guard settings.isValid else { throw failure("Choose a valid bitrate.") }
         
-        /// Store files created during this export in a temporary folder.
         let stagingDirectory = destination.deletingLastPathComponent().appendingPathComponent("GoodFrame-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stagingDirectory) }
         let temporaryURL = stagingDirectory.appendingPathComponent("Export").appendingPathExtension(settings.container.fileExtension)
         let reader = try AVAssetReader(asset: reading)
         let writer = try AVAssetWriter(outputURL: temporaryURL, fileType: settings.container.fileType)
-        /// Measure the file size while exporting.
         let sizeMonitor = Task {
             while !Task.isCancelled {
-                /// The encoder may write to another file in this folder before finishing.
+                /// Count all staging files while the encoder is writing.
                 let files = (try? FileManager.default.contentsOfDirectory(at: stagingDirectory, includingPropertiesForKeys: [.fileSizeKey])) ?? []
                 let bytes = files.compactMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.max() ?? 0
                 fileSize(Int64(bytes))
@@ -290,7 +276,6 @@ enum VideoExporter {
         }
         defer { sizeMonitor.cancel() }
         writer.shouldOptimizeForNetworkUse = true
-        /// The original file's metadata, with the edited fields replaced
         writer.metadata = MediaMetadata.videoItems(try await asset.load(.metadata), replacing: metadata)
         let videoOutput = AVAssetReaderVideoCompositionOutput(
             videoTracks: [videoTrack],
@@ -306,7 +291,7 @@ enum VideoExporter {
             AVVideoAllowFrameReorderingKey: true,
         ]
         if color.isHDR {
-            /// Use 10-bit HEVC for HDR and regenerate Dolby Vision metadata for the edited video.
+            /// Let the encoder regenerate dynamic HDR metadata for the edited frames.
             compression[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel
             compression[kVTCompressionPropertyKey_HDRMetadataInsertionMode as String] = kVTHDRMetadataInsertionMode_Auto
             compression[kVTCompressionPropertyKey_PreserveDynamicHDRMetadata as String] = false
@@ -326,7 +311,6 @@ enum VideoExporter {
             throw failure("This Mac can't encode with these settings.")
         }
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        /// Retina sizing is QuickTime metadata, kept in MOV only.
         if settings.container == .mov {
             videoInput.metadata = try await displayDensity(from: geometry.track, croppedSize: outputSize)
         }
@@ -336,7 +320,7 @@ enum VideoExporter {
         reader.add(videoOutput)
         writer.add(videoInput)
         
-        /// Copy each original audio track without decoding or recompressing it.
+        /// Copy compressed audio when timing and container allow it. Otherwise mix to AAC.
         var audioTransfers: [(output: AVAssetReaderOutput, input: AVAssetWriterInput)] = []
         var copies: [(output: AVAssetReaderTrackOutput, input: AVAssetWriterInput)] = []
         if !speeding {
@@ -385,7 +369,6 @@ enum VideoExporter {
         }
         do {
             try Task.checkCancellation()
-            /// Process audio and video concurrently.
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask {
                     try await transfer(videoOutput, to: videoInput, reader: reader, writer: writer, duration: outputDuration.seconds, progress: progress)
@@ -411,7 +394,6 @@ enum VideoExporter {
             throw error
         }
         try Task.checkCancellation()
-        /// Make the exported file visible in Finder.
         var visibility = URLResourceValues()
         visibility.isHidden = false
         var visibleTemporaryURL = temporaryURL
@@ -426,7 +408,7 @@ enum VideoExporter {
         progress(1)
     }
     
-    /// Keep Retina display sizing when the exported video is opened.
+    /// Preserve the intended display size when QuickTime opens the export.
     private static func displayDensity(from track: AVAssetTrack, croppedSize: CGSize) async throws -> [AVMetadataItem] {
         for item in try await track.load(.metadata) where item.identifier?.rawValue == "mdta/com.apple.quicktime.pixeldensity" {
             guard let density = try await item.load(.value) as? [String: NSNumber],
@@ -451,7 +433,7 @@ enum VideoExporter {
         return []
     }
     
-    /// Write video frames or original audio samples to the file. Allow cancellation while waiting.
+    /// Check for cancellation even while waiting for the writer.
     private static func transfer(
         _ output: AVAssetReaderOutput, to input: AVAssetWriterInput, reader: AVAssetReader, writer: AVAssetWriter, duration: Double = 0,
         progress: (@Sendable (Double) -> Void)? = nil
@@ -476,7 +458,7 @@ enum VideoExporter {
             guard input.append(sample) else {
                 throw writer.error ?? failure("Cannot append an encoded sample.")
             }
-            /// Update progress in one-percent steps. Leave the last percent for finishing the file.
+            /// Reserve the last percent for finalizing the file.
             if let progress, duration > 0 {
                 let timestamp = sample.presentationTimeStamp.seconds
                 let fraction = timestamp.isFinite ? min(0.99, max(0, timestamp / duration)) : 0

@@ -6,18 +6,17 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
 import AppKit
 import SwiftUI
 
-/// Display the video with the crop rectangle and its controls.
-final class VideoCanvasView: NSView {
+class VideoCanvasView: NSView {
     
     let videoLayer = AVPlayerLayer()
-    /// Above the still frame, shown while playing
+    /// During playback the reel covers the still frame.
     let reelLayer = AVPlayerLayer()
     private let mediaLayer = CALayer()
     private let imageLayer = CALayer()
@@ -34,7 +33,6 @@ final class VideoCanvasView: NSView {
     }
     let overlay = CropOverlayView()
     private let videoSurface = NSView()
-    /// The export background, only where the crop extends past the media.
     private let fillLayer = CAShapeLayer()
     var exportFill: NSColor? {
         didSet {
@@ -80,7 +78,7 @@ final class VideoCanvasView: NSView {
     func positionVideo(in imageFrame: CGRect, retained: CGRect, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        /// Background strips on padded sides, reaching under the media
+        /// Extend the fill one point under the picture to hide seams.
         let cropFrame = CGRect(x: imageFrame.minX + retained.minX * scale, y: imageFrame.minY + retained.minY * scale, width: retained.width * scale, height: retained.height * scale)
         fillLayer.frame = cropFrame
         let fillBounds = CGRect(origin: .zero, size: cropFrame.size)
@@ -96,7 +94,7 @@ final class VideoCanvasView: NSView {
         videoLayer.frame = mediaLayer.bounds
         reelLayer.frame = mediaLayer.bounds
         imageLayer.frame = mediaLayer.bounds
-        /// The media layers measure from the bottom. Crop fields measure from the top.
+        /// Crop coordinates start at the top. The media layers measure from the bottom.
         let retainedFrame = CGRect(
             x: retained.minX * scale, y: imageFrame.height - retained.maxY * scale,
             width: retained.width * scale, height: retained.height * scale)
@@ -104,7 +102,7 @@ final class VideoCanvasView: NSView {
         retainedMask.frame = retainedFrame
         CATransaction.commit()
         if displayedPreview != previewOnly {
-            /// Fade the crop controls and outside video together. Allow reversing the fade mid-animation.
+            /// Reverse a fade from its current opacity.
             let startTime = CACurrentMediaTime()
             let targetOpacity: Float = previewOnly ? 0 : 1
             let currentOpacity = overlay.layer?.presentation()?.opacity ?? overlay.layer?.opacity ?? 1
@@ -155,7 +153,6 @@ final class VideoCanvasView: NSView {
     
 }
 
-/// A floating crop margin field beside the crop rectangle.
 struct CropCanvasField: View {
     let title: String
     @Binding var value: Int
@@ -179,15 +176,14 @@ struct CropCanvasField: View {
     }
 }
 
-/// Remember the crop field positions so they only update when needed.
+/// Skip field layout when the crop hasn’t moved on screen.
 private struct CropFieldState: Equatable {
     let crop: CropMargins
     let size: CGSize
     let imageFrame: CGRect
 }
 
-/// Draw the crop rectangle, resize handles, and darkened area outside the crop.
-final class CropOverlayView: NSView {
+class CropOverlayView: NSView {
     
     enum Handle: CaseIterable {
         case topLeft, top, topRight, right, bottomRight, bottom, bottomLeft, left
@@ -231,7 +227,7 @@ final class CropOverlayView: NSView {
     private var dragCrop = CropMargins()
     private var activeHandle: Handle?
     private var moving = false
-    /// Kept until release
+    /// Keep the same cursor throughout the drag.
     private var dragCursor: NSCursor?
     var editingEnabled = true
     var history: EditHistory?
@@ -250,7 +246,6 @@ final class CropOverlayView: NSView {
     
     override func hitTest(_ point: NSPoint) -> NSView? { editingEnabled ? super.hitTest(point) : nil }
     
-    /// Position the four margin fields around the crop rectangle.
     func updateFields() {
         guard let history else { return }
         let state = CropFieldState(crop: crop, size: sourceSize, imageFrame: imageFrame)
@@ -292,7 +287,6 @@ final class CropOverlayView: NSView {
         }
     }
     
-    /// Place resize handles outside the crop rectangle.
     private func handleRect(_ handle: Handle) -> CGRect {
         let rectangle = selection
         switch handle {
@@ -308,11 +302,10 @@ final class CropOverlayView: NSView {
     }
     
     override func draw(_ dirtyRect: NSRect) {
-        /// Clear the previous drawing so old crop outlines do not remain on screen.
         NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         guard sourceSize.width > 0, sourceSize.height > 0 else { return }
         let rectangle = selection
-        /// Protect the inside of the crop from the border, handles, and dark overlay.
+        /// Clip the overlay to the area outside the crop.
         NSGraphicsContext.saveGraphicsState()
         let outside = NSBezierPath(rect: bounds)
         outside.appendRect(rectangle)
@@ -386,7 +379,7 @@ final class CropOverlayView: NSView {
         window?.invalidateCursorRects(for: self)
     }
     
-    /// Convert a drag distance into video pixels to move or resize the crop.
+    /// Convert the drag from canvas points to source pixels.
     override func mouseDragged(with event: NSEvent) {
         if let scroll = enclosingScrollView as? CanvasScrollView, scroll.isPanning {
             scroll.dragPan(with: event)
@@ -433,7 +426,6 @@ final class CropOverlayView: NSView {
         window?.invalidateCursorRects(for: self)
     }
     
-    /// Move the crop with arrow keys. Hold Shift to move ten pixels at a time.
     override func keyDown(with event: NSEvent) {
         let step = event.modifierFlags.contains(.shift) ? 10 : 1
         let updated: CropMargins

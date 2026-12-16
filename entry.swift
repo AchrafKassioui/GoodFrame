@@ -4,7 +4,7 @@
  
  Achraf Kassioui
  Created 19 Oct 2026
- Updated 31 Oct 2026
+ Updated 16 Dec 2026
  
  */
 import SwiftUI
@@ -25,7 +25,6 @@ struct GoodFrameApp: App {
         .commands {
             CropHistoryCommands()
             CropWindowCommands()
-            /// Open the app website from the Help menu.
             CommandGroup(replacing: .help) {
                 Link("Good Frame Website", destination: URL(string: "https://www.achrafkassioui.com/good-frame")!)
                     .keyboardShortcut("?", modifiers: .command)
@@ -34,11 +33,10 @@ struct GoodFrameApp: App {
     }
 }
 
-// MARK: App Lifeycle
+// MARK: App Lifecycle
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate {
     
-    /// Offer New Window when the app icon is clicked in the Dock.
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
         let command = NSMenuItem(title: String(localized: "New Window"), action: #selector(newWindowFromDock(_:)), keyEquivalent: "")
@@ -52,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CropWindowRegistry.shared.openNewWindow?()
     }
     
-    /// Ask before quitting while an export is in progress.
+    /// Quitting discards any unfinished exports.
     @MainActor func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !CropWindowRegistry.shared.exportingWindows.isEmpty else { return .terminateNow }
         let alert = NSAlert()
@@ -63,7 +61,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
     }
     
-    /// Quit the app when its last window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
     }

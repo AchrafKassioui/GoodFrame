@@ -6,14 +6,14 @@
  
  Achraf Kassioui
  Created 20 Oct 2026
- Updated 15 Dec 2026
+ Updated 16 Dec 2026
  
  */
 @preconcurrency import AVFoundation
 import AppKit
 import SwiftUI
 
-/// Connect the SwiftUI window to the AppKit video canvas.
+/// SwiftUI owns the window. AppKit handles input on the canvas.
 struct CropCanvas: NSViewRepresentable {
     let player: AVPlayer?
     let image: CGImage?
@@ -57,7 +57,7 @@ struct CropCanvas: NSViewRepresentable {
     }
 }
 
-final class CanvasScrollView: NSScrollView {
+class CanvasScrollView: NSScrollView {
     
     var windowIdentity: UUID?
     private let canvas = VideoCanvasView()
@@ -157,7 +157,6 @@ final class CanvasScrollView: NSScrollView {
         }
     }
     
-    /// Handle mouse-wheel zoom, trackpad zoom, and canvas keyboard shortcuts.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         
@@ -177,7 +176,7 @@ final class CanvasScrollView: NSScrollView {
         if let windowIdentity { CropWindowRegistry.shared.attach(window, identity: windowIdentity) }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .scrollWheel, .magnify, .smartMagnify]) { [weak self] event in
             guard let self, event.window === self.window || self.window?.isKeyWindow == true else { return event }
-            /// Key-up ends the hold even if focus or modifier keys changed meanwhile.
+            /// End the hold even if focus or modifiers changed since key-down.
             if event.type == .keyUp, self.heldFrameKey == event.keyCode {
                 self.stopFrameKey()
                 return nil
@@ -207,7 +206,6 @@ final class CanvasScrollView: NSScrollView {
                 self.zoomAroundPointer(event, factor: max(0.1, 1 + event.magnification))
                 return nil
             }
-            /// Hold H to pan the canvas.
             if event.type == .keyUp, self.heldHandKey == event.keyCode {
                 self.setHandToolKey(nil)
                 return nil
@@ -236,7 +234,7 @@ final class CanvasScrollView: NSScrollView {
         window?.invalidateCursorRects(for: canvas.overlay)
     }
     
-    /// Release held controls when leaving the canvas window.
+    /// The window can lose focus before it receives key-up.
     private func stopCanvasKeys() {
         stopFrameKey()
         setHandToolKey(nil)
@@ -262,7 +260,7 @@ final class CanvasScrollView: NSScrollView {
     
     override func layout() {
         super.layout()
-        /// Center a fitted image or video when opening the inspector changes the canvas size.
+        /// Recenter on resize only in Fit mode. Otherwise preserve the pan.
         let resized = lastViewportSize != contentView.bounds.size
         lastViewportSize = contentView.bounds.size
         layoutCanvas(centerSource: fit && resized && animationTimer == nil)
@@ -289,7 +287,6 @@ final class CanvasScrollView: NSScrollView {
             max(1, contentView.bounds.height - insets.top - insets.bottom - 192) / max(1, fitBounds.height))
     }
     
-    /// Size and position the video on the canvas.
     private func layoutCanvas(centerSource: Bool, centerOverride: CGPoint? = nil) {
         guard !layingOut else { return }
         layingOut = true
@@ -320,7 +317,7 @@ final class CanvasScrollView: NSScrollView {
             to: CGPoint(
                 x: imageFrame.minX + relative.x * imageFrame.width - anchor.x,
                 y: imageFrame.minY + relative.y * imageFrame.height - anchor.y))
-        /// Update the zoom slider and percentage after fitting the video.
+        /// Reflect the fitted scale in the toolbar.
         if fit && animationTimer == nil && sourceSize.width > 0 {
             let actualZoom = scale * (window?.backingScaleFactor ?? 1)
             if abs(actualZoom - publishedZoom) > 0.0001 {
@@ -347,7 +344,6 @@ final class CanvasScrollView: NSScrollView {
         animatedScale = nil
     }
     
-    /// Animate zooming and fitting the video.
     private func animateCamera(centerSource: Bool) {
         let oldImage = canvas.overlay.imageFrame
         guard oldImage.width > 0, sourceSize.width > 0 else {
@@ -389,7 +385,7 @@ final class CanvasScrollView: NSScrollView {
         zoomAroundPointer(event, factor: exp(amount * (event.hasPreciseScrollingDeltas ? 0.008 : 0.12)))
     }
     
-    /// Zoom toward the mouse pointer.
+    /// Keep the pixel under the pointer in place as the scale changes.
     private func zoomAroundPointer(_ event: NSEvent, factor: Double) {
         let oldImage = canvas.overlay.imageFrame
         guard oldImage.width > 0, sourceSize.width > 0 else { return }
@@ -408,7 +404,6 @@ final class CanvasScrollView: NSScrollView {
         onZoom?(zoom, false)
     }
     
-    /// Start panning the canvas.
     func beginPan(with event: NSEvent) {
         guard event.buttonNumber == 2 || event.buttonNumber == 1 || handToolHeld else { return }
         stopAnimation()
@@ -433,7 +428,6 @@ final class CanvasScrollView: NSScrollView {
         window?.invalidateCursorRects(for: canvas.overlay)
     }
     
-    /// Pan with the right mouse button.
     override func rightMouseDown(with event: NSEvent) { beginPan(with: event) }
     override func rightMouseDragged(with event: NSEvent) { dragPan(with: event) }
     override func rightMouseUp(with event: NSEvent) { endPan() }

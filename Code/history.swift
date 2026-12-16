@@ -13,7 +13,7 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Video formats export the whole clip. Image formats export the selected frame.
+/// Image formats export the current frame of a video.
 enum ExportFormat: String, CaseIterable, Identifiable {
     case h264 = "H.264"
     case hevc = "HEVC"
@@ -24,23 +24,22 @@ enum ExportFormat: String, CaseIterable, Identifiable {
     var isImage: Bool { self == .png || self == .jpeg }
 }
 
-/// The crop and encoding settings saved for each undo step.
+/// One snapshot holds everything needed to save or undo an edit.
 struct CropEdit: Equatable, Codable {
     var crop = CropMargins()
     var encoding = EncodingSettings()
     var imageEncoding = ImageEncodingSettings()
     var exportsFrame = false
     var speeds: [SpeedChange] = []
-    /// Nil: the crop's own size
+    /// Leave the width unset to export at the crop’s native size.
     var outputWidth: Int? = nil
-    /// Edited fields only. Empty text removes the field. Nil when nothing is edited
+    /// Save only the fields the user edited.
     var metadata: [MetadataField: String]? = nil
-    /// Nil keeps the sound, and reads files saved before this setting
+    /// Audio stays in the export unless explicitly removed.
     var removesAudio: Bool? = nil
 }
 
 extension CGSize {
-    /// Videos use steps of 2
     func scaled(toWidth outputWidth: Int?, step: Int) -> CGSize {
         guard let outputWidth, width > 0, height > 0 else { return self }
         let scaledWidth = max(step, outputWidth / step * step)
@@ -49,12 +48,12 @@ extension CGSize {
     }
 }
 
-/// Stores crop and encoding changes so they can be undone.
+/// Views observe individual settings. Undo restores the whole edit.
 @MainActor @Observable
-final class EditHistory {
+class EditHistory {
     
     private var currentCrop = CropMargins()
-    /// Remember the crop center while width and height change, including one-pixel steps.
+    /// Remember the exact center across one-pixel changes in size.
     private var resizeCenter: CGPoint?
     private var currentCodec = EncodingSettings.Codec.hevc
     private var currentBitrate = 2.5
@@ -65,7 +64,7 @@ final class EditHistory {
     private var currentSpeeds: [SpeedChange] = []
     private var currentMetadata: [MetadataField: String] = [:]
     private var currentRemovesAudio = false
-    /// Videos use even dimensions. Images can be cropped one pixel at a time.
+    /// Video dimensions must be even. Images allow single-pixel adjustments.
     var pixelStep = 2
     var value: CropEdit {
         CropEdit(
@@ -74,7 +73,6 @@ final class EditHistory {
             imageEncoding: currentImageEncoding, exportsFrame: currentExportsFrame, speeds: currentSpeeds, outputWidth: currentOutputWidth,
             metadata: currentMetadata.isEmpty ? nil : currentMetadata, removesAudio: currentRemovesAudio ? true : nil)
     }
-    /// Reads only width and step, not the whole edit
     func outputSize(for crop: CGSize) -> CGSize { crop.scaled(toWidth: currentOutputWidth, step: pixelStep) }
     var exportsFrame: Bool { currentExportsFrame }
     var exportFormat: ExportFormat {
@@ -104,21 +102,20 @@ final class EditHistory {
     }
     private var transaction: CropEdit?
     @ObservationIgnored let manager = UndoManager()
-    /// Speeds or audio changed, so playback joins the played sections again
+    /// Rebuild the playback reel when timing or audio changes.
     @ObservationIgnored var playbackChanged: (() -> Void)?
     
     init() {
         manager.groupsByEvent = false
     }
     
-    /// Stored: views update only when it flips
+    /// Let the controls observe undo availability independently of the edit.
     private(set) var canUndo = false
     private(set) var canRedo = false
     private func refreshUndoState() {
         canUndo = manager.canUndo || (transaction != nil && transaction != value)
         canRedo = manager.canRedo
     }
-    /// Views read this, so they don't track crop or speeds
     var encoding: EncodingSettings {
         EncodingSettings(codec: currentCodec, megabitsPerSecond: currentBitrate, container: currentContainer)
     }
@@ -146,7 +143,6 @@ final class EditHistory {
             set(edit)
         }
     }
-    /// The chosen container is also remembered for the next video.
     var container: VideoContainer {
         get { currentContainer }
         set {
@@ -172,10 +168,9 @@ final class EditHistory {
             set(edit)
         }
     }
-    /// The edited fields, applied over the original on export
     var metadataEdits: [MetadataField: String] { currentMetadata }
     func metadataText(for field: MetadataField, original: MediaMetadata) -> String { currentMetadata[field] ?? original[field] }
-    /// Nil goes back to the original value.
+    /// Pass nil to restore the original, or an empty string to remove it.
     func setMetadata(_ field: MetadataField, to text: String?) {
         var edit = value
         var metadata = currentMetadata
@@ -191,29 +186,27 @@ final class EditHistory {
             set(edit)
         }
     }
-    /// Not part of undo
+    /// Undo tracks edits only. Selection belongs to the timeline.
     var selectedSpeedChange: Int? {
         didSet { refreshSpeedTarget() }
     }
-    /// The selection, if it still names a keyframe after an undo.
+    /// Undo can remove the selected keyframe.
     var selectedSpeedIndex: Int? { selectedSpeedChange.flatMap { currentSpeeds.indices.contains($0) ? $0 : nil } }
-    /// Adds a keyframe and selects it.
     func splitSpeed(at frame: Int) {
         speeds = speeds.splitting(at: frame)
         selectedSpeedChange = speeds.firstIndex { $0.frame == frame }
     }
     
     struct SpeedTarget: Equatable {
-        /// Nil: runs to the end
+        /// The final section runs to the end of the clip.
         var first = 0
         var next: Int?
         var pace = SpeedChange.Pace.speed(1)
         var canSplit = false
     }
-    /// Stored: updates when the playhead crosses a keyframe, not every frame
+    /// The inspector only needs to know when its editing target changes.
     private(set) var speedTarget = SpeedTarget()
     @ObservationIgnored private var playhead = 0
-    /// Playback reports each playhead move here.
     func playheadMoved(to frame: Int) {
         playhead = frame
         refreshSpeedTarget()
@@ -226,12 +219,11 @@ final class EditHistory {
             pace: currentSpeeds.pace(at: anchor),
             canSplit: playhead > 0 && !currentSpeeds.contains { $0.frame == playhead })
     }
-    /// The target section's pace, for pickers.
     var targetPace: SpeedChange.Pace {
         get { speedTarget.pace }
         set { speeds = speeds.settingPace(newValue, forSectionAt: speedTarget.first) }
     }
-    /// Resize around the same center until the crop is moved or its margins are edited.
+    /// A move or margin edit establishes a new center for resizing.
     func resizeCrop(width: Int, height: Int, in size: CGSize) {
         let rectangle = crop.rectangle(in: size)
         let center = resizeCenter ?? CGPoint(x: rectangle.midX, y: rectangle.midY)
@@ -247,7 +239,7 @@ final class EditHistory {
         apply(edit)
         refreshUndoState()
     }
-    /// Treat a whole drag or field edit as one undo step.
+    /// Group a drag or a field edit into one undo step.
     func begin() { if transaction == nil { transaction = value } }
     func end() {
         if let transaction, transaction != value { register(transaction) }
@@ -260,7 +252,6 @@ final class EditHistory {
         apply(edit)
         refreshUndoState()
     }
-    /// Restore the crop and export settings for this undo step.
     private func apply(_ edit: CropEdit) {
         if currentCrop != edit.crop { resizeCenter = nil }
         currentCrop = edit.crop
@@ -303,7 +294,7 @@ final class EditHistory {
     
 }
 
-/// Undo typing while a text field is being edited. Otherwise, undo crop or encoding changes.
+/// Give the active text field first chance to undo typing.
 @MainActor
 enum CropUndoRouting {
     static func perform(_ history: EditHistory, redo: Bool) {
@@ -318,7 +309,6 @@ enum CropUndoRouting {
     }
 }
 
-/// Undo and Redo in the Edit menu.
 struct CropHistoryCommands: Commands {
     @FocusedValue(\.cropHistory) private var history
     @FocusedValue(\.cropWindowActions) private var actions
@@ -335,7 +325,6 @@ struct CropHistoryCommands: Commands {
     }
 }
 
-/// Check crop dimensions and adjust them to valid even pixel counts.
 enum CropDimensionValidation {
     static func resolve(_ text: String, current: Int, maximum: Int, multiple: Int = 2) -> (value: Int, rejected: Bool) {
         let maximum = max(multiple, maximum / multiple * multiple)
@@ -349,7 +338,7 @@ enum CropDimensionValidation {
     }
 }
 
-/// A width or height field. Apply the number on Return or when leaving the field.
+/// Commit on Return or when focus leaves the field.
 struct CropDimensionField: NSViewRepresentable {
     @Binding var value: Int
     let maximum: Int
@@ -382,7 +371,7 @@ struct CropDimensionField: NSViewRepresentable {
     }
     
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
+    class Coordinator: NSObject, NSTextFieldDelegate {
         
         var parent: CropDimensionField
         
@@ -441,8 +430,7 @@ struct CropDimensionField: NSViewRepresentable {
     }
 }
 
-/// Flash the field red when the entered size is invalid.
-final class CropDimensionTextField: SelectingNumberField {
+class CropDimensionTextField: SelectingNumberField {
     
     func flashValidation() {
         let flash = CABasicAnimation(keyPath: "borderColor")
@@ -454,14 +442,12 @@ final class CropDimensionTextField: SelectingNumberField {
     
 }
 
-/// A crop margin field with Up and Down arrow support.
 struct CropNumberField: NSViewRepresentable {
     @Binding var value: Int
     let label: String
     let history: EditHistory
     var showsPlaceholder = false
     
-    /// Show the direction of each edge adjustment.
     static func displayValue(_ value: Int) -> String { value > 0 ? "+\(value)" : String(value) }
     
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -486,7 +472,7 @@ struct CropNumberField: NSViewRepresentable {
     }
     
     @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
+    class Coordinator: NSObject, NSTextFieldDelegate {
         
         var parent: CropNumberField
         
@@ -521,7 +507,6 @@ struct CropNumberField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             let command = NSStringFromSelector(selector)
             guard ["moveUp:", "moveDown:", "moveUpAndModifySelection:", "moveDownAndModifySelection:"].contains(command) else { return false }
-            /// Recognize Shift-Up and Shift-Down as ten-pixel adjustments.
             let shifted = command.contains("AndModifySelection") || NSApp.currentEvent?.modifierFlags.contains(.shift) == true
             let step = shifted ? 10 : parent.history.pixelStep
             parent.value += command.hasPrefix("moveUp") ? step : -step
@@ -538,14 +523,14 @@ class SelectingNumberField: NSTextField {
     
     private var selectOnFirstClick = false
     
-    /// AppKit may focus the field before passing it the click that started editing.
+    /// AppKit can focus the field before delivering the first click.
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         selectOnFirstClick = accepted && NSApp.currentEvent?.type == .leftMouseDown
         return accepted
     }
     
-    /// The first click selects the number. Later clicks place the caret for editing.
+    /// Select the whole number on the first click. Later clicks place the caret.
     override func mouseDown(with event: NSEvent) {
         if isEnabled && isEditable && (selectOnFirstClick || currentEditor() == nil) {
             selectText(nil)

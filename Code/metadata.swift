@@ -14,7 +14,6 @@ import ImageIO
 import MapKit
 import SwiftUI
 
-/// The descriptive fields shown and edited in the inspector.
 enum MetadataField: String, CaseIterable, Identifiable, Codable, CodingKeyRepresentable, Sendable {
     case date, location, author, copyright, title
 
@@ -45,7 +44,7 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable, CodingKeyRepres
         }
     }
 
-    /// Dates and coordinates must parse. Empty text removes the field.
+    /// Validate dates and coordinates before committing an edit.
     func normalized(_ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { return "" }
@@ -57,7 +56,6 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable, CodingKeyRepres
     }
 }
 
-/// The exported file type, for what its metadata can hold.
 enum MetadataFormat {
     case png, jpeg, mp4, mov
 
@@ -69,20 +67,20 @@ enum MetadataFormat {
         case .mov: "MOV"
         }
     }
-    /// Checked with ExifTool: AVAssetWriter writes no location in MP4.
+    /// Warn before export because AVAssetWriter omits location from MP4.
     var dropped: [MetadataField] { self == .mp4 ? [.location] : [] }
 }
 
-/// The original values of an opened image or video. Empty fields are absent.
+/// Source values stay available for Reset.
 struct MediaMetadata: Equatable, Sendable {
     var values: [MetadataField: String] = [:]
-    /// Shown in Original, carried as is
+    /// Camera and lens are read-only in the inspector.
     var camera: String?
     var lens: String?
 
     subscript(field: MetadataField) -> String { values[field] ?? "" }
 
-    /// Edits replace originals. An empty edit removes the field.
+    /// Missing keys keep the original value. Empty strings remove it.
     func applying(_ edits: [MetadataField: String]) -> [MetadataField: String] {
         values.merging(edits) { $1 }.filter { !$0.value.isEmpty }
     }
@@ -90,18 +88,17 @@ struct MediaMetadata: Equatable, Sendable {
 
 // MARK: Dates and coordinates
 
-/// A local date and time, with its UTC offset when the file has one.
+/// Keep the recorded local time and its optional UTC offset together.
 struct MetadataDate {
     var day: String
     var time: String
     var offset: String?
 
-    /// Shown as 2026-10-14 18:32:00 +01:00
     var text: String { [day, time, offset].compactMap { $0 }.joined(separator: " ") }
     var exif: String { day.replacingOccurrences(of: "-", with: ":") + " " + time }
     var quickTime: String { day + "T" + time + (offset?.replacingOccurrences(of: ":", with: "") ?? "") }
 
-    /// The date and time as a UTC instant, so pickers show the file's own clock time.
+    /// Use UTC in the picker so the Mac’s time zone cannot shift the displayed hour.
     var wallClock: Date? { Self.formatter.date(from: day + " " + time) }
 
     private static let formatter: DateFormatter = {
@@ -119,7 +116,6 @@ struct MetadataDate {
         self.offset = offset
     }
 
-    /// This Mac's clock time and offset
     static var now: MetadataDate {
         let zone = TimeZone.current
         let seconds = zone.secondsFromGMT()
@@ -127,7 +123,7 @@ struct MetadataDate {
         return MetadataDate(wallClock: Date().addingTimeInterval(TimeInterval(seconds)), offset: offset)
     }
 
-    /// Accepts typed text, EXIF dates, and ISO 8601 dates.
+    /// Accept inspector text, EXIF timestamps and ISO 8601 dates.
     init?(text: String, offset fallbackOffset: String? = nil) {
         let pattern = /^(\d{4})[-:](\d{2})[-:](\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?$/
         guard let match = text.trimmingCharacters(in: .whitespaces).wholeMatch(of: pattern),
@@ -146,7 +142,7 @@ struct MetadataDate {
     }
 }
 
-/// Decimal degrees, positive north and east.
+/// North and east are positive.
 struct MetadataLocation {
     var latitude: Double
     var longitude: Double
@@ -155,7 +151,7 @@ struct MetadataLocation {
         latitude.formatted(.number.precision(.fractionLength(5)).locale(Locale(identifier: "en_US_POSIX")).grouping(.never)) + ", "
         + longitude.formatted(.number.precision(.fractionLength(5)).locale(Locale(identifier: "en_US_POSIX")).grouping(.never))
     }
-    /// QuickTime location, such as +35.75950-005.83400/
+    /// QuickTime stores latitude and longitude together in ISO 6709 format.
     var iso6709: String { String(format: "%+09.5f%+010.5f/", latitude, longitude) }
 
     init?(latitude: Double, longitude: Double) {
@@ -164,7 +160,6 @@ struct MetadataLocation {
         self.longitude = longitude
     }
 
-    /// Two numbers separated by a comma or spaces.
     init?(text: String) {
         let numbers = text.split(whereSeparator: { $0 == "," || $0.isWhitespace }).compactMap { Double($0) }
         guard numbers.count == 2 else { return nil }
@@ -181,7 +176,7 @@ struct MetadataLocation {
 // MARK: Images
 
 extension MediaMetadata {
-    /// Image keys each field reads and writes. Dictionary and key.
+    /// One field can appear in several image metadata dictionaries.
     private static let imageKeys: [MetadataField: [(CFString, CFString)]] = [
         .date: [
             (kCGImagePropertyExifDictionary, kCGImagePropertyExifDateTimeOriginal),
@@ -235,14 +230,13 @@ extension MediaMetadata {
         lens = value(exif, kCGImagePropertyExifLensModel)
     }
 
-    /// Apple iPhone 15 Pro, without the make twice when the model repeats it.
     static func cameraName(make: String?, model: String?) -> String? {
         guard let model else { return make }
         guard let make, !model.lowercased().hasPrefix(make.lowercased()) else { return model }
         return make + " " + model
     }
 
-    /// The opened image's metadata to carry into the export. Size, orientation, and color are the export's own.
+    /// Carry descriptive tags forward. The new pixels determine size, orientation and color.
     static func carriedImageProperties(_ properties: [CFString: Any]) -> [CFString: Any] {
         var carried: [CFString: Any] = [:]
         let dropped: [CFString: [CFString]] = [
@@ -256,7 +250,7 @@ extension MediaMetadata {
             for key in keys { values[key] = nil }
             carried[dictionary] = values
         }
-        /// PNG text only: its other keys describe the original pixels.
+        /// Only the PNG text describes content independently of the original pixels.
         if let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any] {
             let text = png.filter { [kCGImagePropertyPNGAuthor, kCGImagePropertyPNGCopyright, kCGImagePropertyPNGTitle, kCGImagePropertyPNGDescription, kCGImagePropertyPNGCreationTime, kCGImagePropertyPNGSoftware].contains($0.key) }
             if !text.isEmpty { carried[kCGImagePropertyPNGDictionary] = text }
@@ -264,7 +258,6 @@ extension MediaMetadata {
         return carried
     }
 
-    /// Replace each given field. Empty text removes it.
     static func write(_ fields: [MetadataField: String], into properties: inout [CFString: Any]) {
         func set(_ dictionary: CFString, _ key: CFString, _ value: Any?) {
             var values = properties[dictionary] as? [CFString: Any] ?? [:]
@@ -312,7 +305,7 @@ extension MediaMetadata {
 // MARK: Videos
 
 extension MediaMetadata {
-    /// Video keys for each field, in reading order. The first is written.
+    /// Read keys in order of preference. Write edits to the first key.
     private static let videoKeys: [MetadataField: [AVMetadataIdentifier]] = [
         .date: [.quickTimeMetadataCreationDate, .quickTimeUserDataCreationDate, .iTunesMetadataReleaseDate],
         .location: [.quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709],
@@ -321,7 +314,7 @@ extension MediaMetadata {
         .title: [.quickTimeMetadataTitle, .quickTimeUserDataFullName, .iTunesMetadataSongName],
     ]
 
-    /// Location accuracy and altitude belong to the location they came with.
+    /// Changing a location also invalidates its altitude and accuracy.
     private static func belongs(_ item: AVMetadataItem, to field: MetadataField) -> Bool {
         guard let identifier = item.identifier else { return false }
         if field == .location, identifier.rawValue.hasPrefix("mdta/com.apple.quicktime.location.") { return true }
@@ -353,7 +346,7 @@ extension MediaMetadata {
             model: await text([.quickTimeMetadataModel, .quickTimeUserDataModel]))
     }
 
-    /// The original items, with each given field replaced. Empty text removes it.
+    /// Keep unrelated tags when replacing or clearing a field.
     static func videoItems(_ original: [AVMetadataItem], replacing fields: [MetadataField: String]) -> [AVMetadataItem] {
         var items = original.filter { item in item.identifier != nil && !fields.keys.contains { belongs(item, to: $0) } }
         for (field, text) in fields where !text.isEmpty {
@@ -379,7 +372,7 @@ private extension String {
 
 // MARK: Inspector
 
-/// The fields carried into the export. Edits are saved with undo. The header says what the chosen format drops.
+/// Show which fields the chosen format will omit.
 struct MetadataSection: View {
     @Bindable var history: EditHistory
     let original: MediaMetadata
@@ -409,7 +402,6 @@ struct MetadataSection: View {
     }
 }
 
-/// A label, a text field applied on Return or when leaving it, and a reset to the original.
 struct MetadataRow: View {
     let field: MetadataField
     @Bindable var history: EditHistory
@@ -447,11 +439,11 @@ struct MetadataRow: View {
         .onAppear { text = value }
         .onChange(of: value) { if !focused { text = value } }
         .onChange(of: focused) { if !focused { commit() } }
-        /// One undo step for everything chosen in the popover
+        /// Group all changes made during one visit to the picker.
         .onChange(of: picking) { if picking { history.begin() } else { history.end() } }
     }
 
-    /// A calendar or a map for fields that have one. Other rows keep the slot so fields line up.
+    /// Reserve the picker column so the text fields line up.
     @ViewBuilder private var pickerButton: some View {
         if field == .date || field == .location {
             Button {
@@ -478,7 +470,6 @@ struct MetadataRow: View {
         }
     }
 
-    /// Text that doesn't parse flashes red and goes back to the current value.
     private func commit() {
         guard let normalized = field.normalized(text) else {
             invalid = true
@@ -495,7 +486,7 @@ struct MetadataRow: View {
     }
 }
 
-/// A calendar and clock. The UTC offset stays as it was.
+/// Keep the file’s UTC offset when changing the date or time.
 struct MetadataDatePicker: View {
     let date: MetadataDate?
     let apply: (String) -> Void
@@ -515,7 +506,6 @@ struct MetadataDatePicker: View {
     }
 }
 
-/// Click the map to place the location.
 struct MetadataLocationPicker: View {
     let location: MetadataLocation?
     let apply: (String) -> Void
