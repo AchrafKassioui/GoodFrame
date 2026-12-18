@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build Good Frame in Release mode, replace the app in Applications, and open it.
+# Build Good Frame in Release mode and replace the app in Applications.
 # Double-click in Finder to run.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -43,5 +43,4 @@ osascript -e 'quit app "Good Frame"' 2>/dev/null || true
 rm -rf "$installed"
 ditto "$built" "$installed"
 
-open "$installed"
 echo "Installed Good Frame $version in Applications."

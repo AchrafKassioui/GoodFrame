@@ -24,6 +24,10 @@ Visit [**achrafkassioui.com/good-frame**](https://www.achrafkassioui.com/good-fr
 
 ## Change Log
 
+### 1.9.3
+
+- Added Quick Look preview of `.goodframe` files in Finder. The preview shows and plays the original non-edited media inside the Good Frame file.
+
 ### 1.9.2
 
 - Added an Audio switch, to export a video without sound.
