@@ -6,7 +6,7 @@
 
  Achraf Kassioui
  Created 15 Dec 2026
- Updated 16 Dec 2026
+ Updated 19 Dec 2026
 
  */
 @preconcurrency import AVFoundation
@@ -305,13 +305,13 @@ extension MediaMetadata {
 // MARK: Videos
 
 extension MediaMetadata {
-    /// Read keys in order of preference. Write edits to the first key.
+    /// Read keys in order of preference. Write edits to the first key. MP4 stores them as ISO user data.
     private static let videoKeys: [MetadataField: [AVMetadataIdentifier]] = [
-        .date: [.quickTimeMetadataCreationDate, .quickTimeUserDataCreationDate, .iTunesMetadataReleaseDate],
-        .location: [.quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709],
-        .author: [.quickTimeMetadataAuthor, .quickTimeUserDataAuthor, .iTunesMetadataAuthor, .quickTimeMetadataArtist, .quickTimeUserDataArtist],
-        .copyright: [.quickTimeMetadataCopyright, .quickTimeUserDataCopyright, .iTunesMetadataCopyright],
-        .title: [.quickTimeMetadataTitle, .quickTimeUserDataFullName, .iTunesMetadataSongName],
+        .date: [.quickTimeMetadataCreationDate, .quickTimeUserDataCreationDate, .iTunesMetadataReleaseDate, .isoUserDataDate],
+        .location: [.quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709, .identifier3GPUserDataLocation],
+        .author: [.quickTimeMetadataAuthor, .quickTimeUserDataAuthor, .iTunesMetadataAuthor, .identifier3GPUserDataAuthor, .quickTimeMetadataArtist, .quickTimeUserDataArtist],
+        .copyright: [.quickTimeMetadataCopyright, .quickTimeUserDataCopyright, .iTunesMetadataCopyright, .isoUserDataCopyright],
+        .title: [.quickTimeMetadataTitle, .quickTimeUserDataFullName, .iTunesMetadataSongName, .identifier3GPUserDataTitle],
     ]
 
     /// Changing a location also invalidates its altitude and accuracy.
